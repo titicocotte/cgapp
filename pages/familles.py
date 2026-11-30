@@ -525,10 +525,15 @@ def contenu_familles():
             if est_creation
             else f"Modifier l'adhésion ({libelle_saison_courante}) — {nom_complet}"
         )
+        tarif_saison = saison_courante.get("tarif") if saison_courante else None
         tarif_initial = (
-            "0.00"
-            if est_creation
-            else f"{Decimal(str(adhesion.get('tarif_applique', '0.00'))).quantize(Decimal('0.01'))}"
+            f"{Decimal(str(tarif_saison)).quantize(Decimal('0.01'))}"
+            if (est_creation and tarif_saison is not None)
+            else (
+                "0.00"
+                if est_creation
+                else f"{Decimal(str(adhesion.get('tarif_applique', '0.00'))).quantize(Decimal('0.01'))}"
+            )
         )
         cert_initial = (
             False if est_creation else bool(adhesion.get("b_certificat"))
@@ -537,8 +542,13 @@ def contenu_familles():
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
             ui.label(titre).classes("text-lg font-semibold mb-2")
 
+            label_tarif = (
+                f"Tarif appliqué (€) * (tarif saison : {_formater_tarif_fr(tarif_saison)})"
+                if tarif_saison is not None
+                else "Tarif appliqué (€) *"
+            )
             a_tarif = ui.input(
-                "Tarif appliqué (€) *",
+                label_tarif,
                 value=tarif_initial,
             ).classes("w-full mt-2")
 
