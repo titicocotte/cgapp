@@ -9,6 +9,14 @@ from services.adhesions_service import (
     lister_ids_adherents_saison,
     supprimer_adhesion,
 )
+from services.inscriptions_service import (
+    InscriptionErreur,
+    inscrire_membre,
+    lister_activites_disponibles_pour_inscription,
+    lister_inscriptions_membre,
+    modifier_inscription,
+    supprimer_inscription,
+)
 from services.familles_service import (
     FamilleErreur,
     creer_famille,
@@ -605,6 +613,156 @@ def contenu_familles():
 
         dlg.open()
 
+    # --- DIALOGUES CRUD INSCRIPTIONS AUX ACTIVITÉS ---
+
+    def ouvrir_dialogue_ajouter_inscription(membre: dict):
+        if saison_courante_id is None:
+            ui.notify("Aucune saison courante configurée.", type="warning")
+            return
+
+        activites_dispos = lister_activites_disponibles_pour_inscription(
+            membre["id"], saison_courante_id
+        )
+        if not activites_dispos:
+            ui.notify(
+                "Toutes les activités de cette saison sont déjà attribuées à ce membre.",
+                type="info",
+            )
+            return
+
+        nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
+        options_acts = {
+            act["id_tarif_activite"]: f"{act['activite_nom']} — {_formater_tarif_fr(act['tarif_catalogue'])}"
+            for act in activites_dispos
+        }
+        tarifs_par_ta = {
+            act["id_tarif_activite"]: act["tarif_catalogue"]
+            for act in activites_dispos
+        }
+
+        premier_id = activites_dispos[0]["id_tarif_activite"]
+
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label(f"Inscrire à une activité — {nom_complet}").classes(
+                "text-lg font-semibold mb-2"
+            )
+
+            sel_activite = ui.select(
+                options=options_acts,
+                value=premier_id,
+                label="Activité *",
+            ).classes("w-full")
+
+            tarif_initial = f"{Decimal(str(tarifs_par_ta[premier_id])).quantize(Decimal('0.01'))}"
+            champ_tarif = ui.input(
+                "Tarif appliqué (€) *",
+                value=tarif_initial,
+            ).classes("w-full mt-2")
+
+            def _on_activite_change(e):
+                ta_sel = e.value
+                if ta_sel in tarifs_par_ta:
+                    t_cat = tarifs_par_ta[ta_sel]
+                    champ_tarif.value = f"{Decimal(str(t_cat)).quantize(Decimal('0.01'))}"
+
+            sel_activite.on_value_change(_on_activite_change)
+
+            champ_notes = ui.input(
+                "Notes (optionnel)",
+                placeholder="Ex. réduction famille, créneau...",
+            ).classes("w-full mt-2")
+
+            def _enregistrer():
+                try:
+                    inscrire_membre(
+                        membre_id=membre["id"],
+                        id_tarif_activite=sel_activite.value,
+                        tarif_applique=champ_tarif.value or "0.00",
+                        notes=champ_notes.value,
+                    )
+                    dlg.close()
+                    ui.notify("Inscription enregistrée", type="positive")
+                    rafraichir_detail_membre(etat["famille_courante"], membre)
+                except InscriptionErreur as exc:
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Inscrire", on_click=_enregistrer)
+
+        dlg.open()
+
+    def ouvrir_dialogue_modifier_inscription(membre: dict, inscription: dict):
+        nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
+        act_nom = inscription.get("activite_nom", "Activité")
+        tarif_actuel = f"{Decimal(str(inscription.get('tarif_applique', '0.00'))).quantize(Decimal('0.01'))}"
+
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label(f"Modifier l'inscription — {act_nom}").classes(
+                "text-lg font-semibold mb-1"
+            )
+            ui.label(f"Membre : {nom_complet}").classes("text-xs text-gray-500 mb-2")
+
+            champ_tarif = ui.input(
+                "Tarif appliqué (€) *",
+                value=tarif_actuel,
+            ).classes("w-full mt-2")
+
+            champ_notes = ui.input(
+                "Notes (optionnel)",
+                value=inscription.get("notes") or "",
+            ).classes("w-full mt-2")
+
+            def _enregistrer():
+                try:
+                    modifier_inscription(
+                        inscription_id=inscription["id"],
+                        tarif_applique=champ_tarif.value or "0.00",
+                        notes=champ_notes.value,
+                    )
+                    dlg.close()
+                    ui.notify("Inscription modifiée", type="positive")
+                    rafraichir_detail_membre(etat["famille_courante"], membre)
+                except InscriptionErreur as exc:
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Enregistrer", on_click=_enregistrer)
+
+        dlg.open()
+
+    def ouvrir_suppression_inscription(membre: dict, inscription: dict):
+        nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
+        act_nom = inscription.get("activite_nom", "cette activité")
+
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label("Désinscrire de l'activité").classes("text-lg font-semibold mb-2")
+            ui.label(
+                f"Retirer l'inscription de {nom_complet} à « {act_nom} » ?"
+            ).classes("text-sm text-gray-700")
+
+            def _confirmer():
+                try:
+                    supprimer_inscription(inscription["id"])
+                    dlg.close()
+                    ui.notify("Inscription supprimée", type="positive")
+                    rafraichir_detail_membre(etat["famille_courante"], membre)
+                except Exception as exc:
+                    dlg.close()
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Supprimer", color="negative", on_click=_confirmer)
+
+        dlg.open()
+
+
     # --- SÉLECTION INSTANTANÉE SANS RECHARGER LA LISTE ---
 
     def _appliquer_surbrillance_famille(ancien_id: int | None, nouvel_id: int | None):
@@ -996,15 +1154,101 @@ def contenu_familles():
             # --- BLOC INSCRIPTIONS AUX ACTIVITÉS ---
             ui.separator().classes("my-4")
 
-            with ui.row().classes("w-full items-center justify-between"):
-                ui.label("Inscriptions aux activités").classes(
-                    "text-base font-semibold"
-                )
-                ui.label("Module à venir").style(STYLE_PASTILLE_INACTIVE)
+            inscriptions = (
+                lister_inscriptions_membre(membre["id"], saison_courante_id)
+                if saison_courante_id is not None
+                else []
+            )
+            total_activites = sum(
+                (Decimal(str(i["tarif_applique"])) for i in inscriptions),
+                Decimal("0.00"),
+            )
 
-            ui.label(
-                "Les inscriptions aux activités de ce membre s'afficheront ici."
-            ).classes("text-sm text-gray-500 italic mt-1")
+            with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.label("Inscriptions aux activités").classes(
+                        "text-base font-semibold"
+                    )
+                    badge_color = "positive" if inscriptions else "grey"
+                    ui.badge(f"{len(inscriptions)} activité(s)", color=badge_color)
+
+                ui.button(
+                    "Ajouter une activité",
+                    icon="add",
+                    on_click=lambda: ouvrir_dialogue_ajouter_inscription(membre),
+                ).props("dense outline")
+
+            if saison_courante_id is None:
+                ui.label("Aucune saison courante configurée.").classes(
+                    "text-sm text-gray-500 italic mt-1"
+                )
+            elif not inscriptions:
+                ui.label(
+                    "Aucune inscription à une activité pour ce membre sur cette saison."
+                ).classes("text-sm text-gray-500 italic mt-1")
+            else:
+                with ui.column().classes("w-full gap-2 mt-2"):
+                    for insc in inscriptions:
+                        with ui.card().classes(
+                            "w-full p-2.5 bg-gray-50 border border-gray-200"
+                        ):
+                            with ui.row().classes(
+                                "w-full items-center justify-between no-wrap gap-2"
+                            ):
+                                with ui.column().classes("gap-0 min-w-0"):
+                                    with ui.row().classes("items-center gap-2"):
+                                        ui.icon("sports", color="primary").classes("text-base")
+                                        ui.label(insc["activite_nom"]).classes(
+                                            "font-semibold text-sm truncate"
+                                        )
+
+                                    details_tarifs = [
+                                        f"Tarif appliqué : {_formater_tarif_fr(insc['tarif_applique'])}"
+                                    ]
+                                    if insc.get("tarif_catalogue") is not None and insc["tarif_applique"] != insc["tarif_catalogue"]:
+                                        details_tarifs.append(
+                                            f"(catalogue : {_formater_tarif_fr(insc['tarif_catalogue'])})"
+                                        )
+                                    if insc.get("notes"):
+                                        details_tarifs.append(f"• Notes : {insc['notes']}")
+
+                                    ui.label(" ".join(details_tarifs)).classes(
+                                        "text-xs text-gray-600"
+                                    )
+
+                                with ui.row().classes("items-center gap-1 shrink-0"):
+                                    ui.button(
+                                        icon="edit",
+                                        on_click=lambda _e, item=insc: ouvrir_dialogue_modifier_inscription(
+                                            membre, item
+                                        ),
+                                    ).props("flat round dense").tooltip("Modifier l'inscription")
+                                    ui.button(
+                                        icon="delete",
+                                        color="negative",
+                                        on_click=lambda _e, item=insc: ouvrir_suppression_inscription(
+                                            membre, item
+                                        ),
+                                    ).props("flat round dense").tooltip("Désinscrire")
+
+                # Synthèse financière du membre (Adhésion + Activités)
+                tarif_adh = (
+                    Decimal(str(adhesion["tarif_applique"]))
+                    if adhesion is not None
+                    else Decimal("0.00")
+                )
+                total_membre = tarif_adh + total_activites
+
+                with ui.row().classes(
+                    "w-full items-center justify-between p-2 mt-2 bg-blue-50 border border-blue-200 rounded text-sm font-medium"
+                ):
+                    ui.label(
+                        f"Total cotisations du membre : {_formater_tarif_fr(total_membre)}"
+                    ).classes("text-blue-900 font-semibold")
+                    ui.label(
+                        f"Adhésion : {_formater_tarif_fr(tarif_adh)}  +  Activités : {_formater_tarif_fr(total_activites)}"
+                    ).classes("text-xs text-blue-800")
+
 
     def rafraichir_tout():
         etat["adherents_saison"] = lister_ids_adherents_saison(saison_courante_id)

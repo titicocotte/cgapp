@@ -48,5 +48,5 @@ def contenu_accueil():
             ui.button(
                 "Ouvrir Inscriptions",
                 icon="assignment",
-                on_click=lambda: ui.notify("Module Inscriptions à venir", type="info"),
-            ).classes("mt-4").props("outline")
+                on_click=lambda: ui.navigate.to("/inscriptions"),
+            ).classes("mt-4")
