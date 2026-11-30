@@ -1,0 +1,433 @@
+from collections import defaultdict
+from datetime import date
+import psycopg
+from db.connexion import get_connexion
+
+
+class FamilleErreur(Exception):
+    pass
+
+
+# --- FAMILLES ---
+
+
+def _libelle_famille(ligne: dict) -> str:
+    parties = [
+        p
+        for p in (ligne.get("civilite"), ligne.get("nom"), ligne.get("prenom"))
+        if p
+    ]
+    return " ".join(parties) if parties else ligne["nom"]
+
+
+def lister_familles(recherche: str = "") -> list[dict]:
+    terme = (recherche or "").strip()
+    if not terme:
+        sql = """
+            SELECT
+                f.id,
+                f.civilite,
+                f.nom,
+                f.prenom,
+                f.adresse,
+                f.complement_adresse,
+                f.code_postal,
+                f.ville,
+                f.telephone,
+                f.email,
+                f.notes,
+                COUNT(m.id) AS nb_membres
+            FROM public.familles f
+            LEFT JOIN public.membres m ON m.id_famille = f.id
+            GROUP BY f.id
+            ORDER BY f.nom ASC, f.prenom ASC NULLS LAST, f.id ASC
+        """
+        params = ()
+    else:
+        motif = f"%{terme}%"
+        sql = """
+            SELECT
+                f.id,
+                f.civilite,
+                f.nom,
+                f.prenom,
+                f.adresse,
+                f.complement_adresse,
+                f.code_postal,
+                f.ville,
+                f.telephone,
+                f.email,
+                f.notes,
+                COUNT(m.id) AS nb_membres
+            FROM public.familles f
+            LEFT JOIN public.membres m ON m.id_famille = f.id
+            WHERE f.nom ILIKE %s
+               OR COALESCE(f.prenom, '') ILIKE %s
+               OR COALESCE(f.ville, '') ILIKE %s
+               OR COALESCE(f.email, '') ILIKE %s
+               OR COALESCE(f.telephone, '') ILIKE %s
+               OR EXISTS (
+                   SELECT 1
+                   FROM public.membres m2
+                   WHERE m2.id_famille = f.id
+                     AND (
+                         m2.nom ILIKE %s
+                         OR m2.prenom ILIKE %s
+                         OR COALESCE(m2.representant, '') ILIKE %s
+                         OR COALESCE(m2.telephone_1, '') ILIKE %s
+                         OR COALESCE(m2.telephone_2, '') ILIKE %s
+                         OR COALESCE(m2.email, '') ILIKE %s
+                     )
+               )
+            GROUP BY f.id
+            ORDER BY f.nom ASC, f.prenom ASC NULLS LAST, f.id ASC
+        """
+        params = (motif,) * 11
+
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            lignes = cur.fetchall()
+            for ligne in lignes:
+                ligne["libelle"] = _libelle_famille(ligne)
+            return lignes
+
+
+def lister_familles_avec_membres(recherche: str = "") -> list[dict]:
+    familles = lister_familles(recherche)
+    if not familles:
+        return []
+
+    ids_familles = [f["id"] for f in familles]
+    membres_par_famille: dict[int, list[dict]] = defaultdict(list)
+
+    sql = """
+        SELECT
+            id,
+            id_famille,
+            civilite,
+            nom,
+            prenom,
+            date_naissance,
+            representant,
+            telephone_1,
+            telephone_2,
+            email,
+            personne_prevenir,
+            tel_prevenir_1,
+            tel_prevenir_2,
+            tel_prevenir_3,
+            notes
+        FROM public.membres
+        WHERE id_famille = ANY(%s)
+        ORDER BY date_naissance ASC NULLS LAST, prenom ASC, id ASC
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (ids_familles,))
+            for m in cur.fetchall():
+                membres_par_famille[m["id_famille"]].append(m)
+
+    for f in familles:
+        f["membres"] = membres_par_famille.get(f["id"], [])
+        f["nb_membres"] = len(f["membres"])
+
+    return familles
+
+
+def get_famille(famille_id: int) -> dict | None:
+    sql = """
+        SELECT
+            id,
+            civilite,
+            nom,
+            prenom,
+            adresse,
+            complement_adresse,
+            code_postal,
+            ville,
+            telephone,
+            email,
+            notes
+        FROM public.familles
+        WHERE id = %s
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (famille_id,))
+            ligne = cur.fetchone()
+            if ligne:
+                ligne["libelle"] = _libelle_famille(ligne)
+            return ligne
+
+
+def creer_famille(
+    nom: str,
+    civilite: str | None = None,
+    prenom: str | None = None,
+    adresse: str | None = None,
+    complement_adresse: str | None = None,
+    code_postal: str | None = None,
+    ville: str | None = None,
+    telephone: str | None = None,
+    email: str | None = None,
+    notes: str | None = None,
+) -> int:
+    sql = """
+        INSERT INTO public.familles (
+            civilite,
+            nom,
+            prenom,
+            adresse,
+            complement_adresse,
+            code_postal,
+            ville,
+            telephone,
+            email,
+            notes
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    civilite if civilite in ("M.", "Mme", "Famille") else None,
+                    nom.strip().upper(),
+                    (prenom or "").strip().title() or None,
+                    (adresse or "").strip() or None,
+                    (complement_adresse or "").strip() or None,
+                    (code_postal or "").strip() or None,
+                    (ville or "").strip().upper() or None,
+                    (telephone or "").strip() or None,
+                    (email or "").strip() or None,
+                    (notes or "").strip() or None,
+                ),
+            )
+            nouvel_id = cur.fetchone()["id"]
+        conn.commit()
+    return nouvel_id
+
+
+def modifier_famille(
+    famille_id: int,
+    nom: str,
+    civilite: str | None = None,
+    prenom: str | None = None,
+    adresse: str | None = None,
+    complement_adresse: str | None = None,
+    code_postal: str | None = None,
+    ville: str | None = None,
+    telephone: str | None = None,
+    email: str | None = None,
+    notes: str | None = None,
+) -> None:
+    sql = """
+        UPDATE public.familles
+        SET civilite = %s,
+            nom = %s,
+            prenom = %s,
+            adresse = %s,
+            complement_adresse = %s,
+            code_postal = %s,
+            ville = %s,
+            telephone = %s,
+            email = %s,
+            notes = %s
+        WHERE id = %s
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    civilite if civilite in ("M.", "Mme", "Famille") else None,
+                    nom.strip().upper(),
+                    (prenom or "").strip().title() or None,
+                    (adresse or "").strip() or None,
+                    (complement_adresse or "").strip() or None,
+                    (code_postal or "").strip() or None,
+                    (ville or "").strip().upper() or None,
+                    (telephone or "").strip() or None,
+                    (email or "").strip() or None,
+                    (notes or "").strip() or None,
+                    famille_id,
+                ),
+            )
+        conn.commit()
+
+
+def supprimer_famille(famille_id: int) -> None:
+    try:
+        with get_connexion() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM public.familles WHERE id = %s", (famille_id,))
+            conn.commit()
+    except psycopg.errors.ForeignKeyViolation as exc:
+        raise FamilleErreur(
+            "Suppression impossible : supprimez d'abord les membres rattachés à cette famille."
+        ) from exc
+
+
+# --- MEMBRES ---
+
+
+def lister_membres_famille(famille_id: int) -> list[dict]:
+    sql = """
+        SELECT
+            id,
+            id_famille,
+            civilite,
+            nom,
+            prenom,
+            date_naissance,
+            representant,
+            telephone_1,
+            telephone_2,
+            email,
+            personne_prevenir,
+            tel_prevenir_1,
+            tel_prevenir_2,
+            tel_prevenir_3,
+            notes
+        FROM public.membres
+        WHERE id_famille = %s
+        ORDER BY date_naissance ASC NULLS LAST, prenom ASC, id ASC
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (famille_id,))
+            return cur.fetchall()
+
+
+def creer_membre(
+    id_famille: int,
+    nom: str,
+    prenom: str,
+    civilite: str | None = None,
+    date_naissance: date | None = None,
+    representant: str | None = None,
+    telephone_1: str | None = None,
+    telephone_2: str | None = None,
+    email: str | None = None,
+    personne_prevenir: str | None = None,
+    tel_prevenir_1: str | None = None,
+    tel_prevenir_2: str | None = None,
+    tel_prevenir_3: str | None = None,
+    notes: str | None = None,
+) -> int:
+    sql = """
+        INSERT INTO public.membres (
+            id_famille,
+            civilite,
+            nom,
+            prenom,
+            date_naissance,
+            representant,
+            telephone_1,
+            telephone_2,
+            email,
+            personne_prevenir,
+            tel_prevenir_1,
+            tel_prevenir_2,
+            tel_prevenir_3,
+            notes
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    id_famille,
+                    civilite if civilite in ("M.", "Mme") else None,
+                    nom.strip().upper(),
+                    prenom.strip().title(),
+                    date_naissance,
+                    (representant or "").strip() or None,
+                    (telephone_1 or "").strip() or None,
+                    (telephone_2 or "").strip() or None,
+                    (email or "").strip() or None,
+                    (personne_prevenir or "").strip() or None,
+                    (tel_prevenir_1 or "").strip() or None,
+                    (tel_prevenir_2 or "").strip() or None,
+                    (tel_prevenir_3 or "").strip() or None,
+                    (notes or "").strip() or None,
+                ),
+            )
+            nouvel_id = cur.fetchone()["id"]
+        conn.commit()
+    return nouvel_id
+
+
+def modifier_membre(
+    membre_id: int,
+    nom: str,
+    prenom: str,
+    civilite: str | None = None,
+    date_naissance: date | None = None,
+    representant: str | None = None,
+    telephone_1: str | None = None,
+    telephone_2: str | None = None,
+    email: str | None = None,
+    personne_prevenir: str | None = None,
+    tel_prevenir_1: str | None = None,
+    tel_prevenir_2: str | None = None,
+    tel_prevenir_3: str | None = None,
+    notes: str | None = None,
+) -> None:
+    sql = """
+        UPDATE public.membres
+        SET civilite = %s,
+            nom = %s,
+            prenom = %s,
+            date_naissance = %s,
+            representant = %s,
+            telephone_1 = %s,
+            telephone_2 = %s,
+            email = %s,
+            personne_prevenir = %s,
+            tel_prevenir_1 = %s,
+            tel_prevenir_2 = %s,
+            tel_prevenir_3 = %s,
+            notes = %s
+        WHERE id = %s
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    civilite if civilite in ("M.", "Mme") else None,
+                    nom.strip().upper(),
+                    prenom.strip().title(),
+                    date_naissance,
+                    (representant or "").strip() or None,
+                    (telephone_1 or "").strip() or None,
+                    (telephone_2 or "").strip() or None,
+                    (email or "").strip() or None,
+                    (personne_prevenir or "").strip() or None,
+                    (tel_prevenir_1 or "").strip() or None,
+                    (tel_prevenir_2 or "").strip() or None,
+                    (tel_prevenir_3 or "").strip() or None,
+                    (notes or "").strip() or None,
+                    membre_id,
+                ),
+            )
+        conn.commit()
+
+
+def supprimer_membre(membre_id: int) -> None:
+    try:
+        with get_connexion() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM public.membres WHERE id = %s", (membre_id,))
+            conn.commit()
+    except psycopg.errors.ForeignKeyViolation as exc:
+        raise FamilleErreur(
+            "Suppression impossible : ce membre possède déjà des inscriptions."
+        ) from exc
