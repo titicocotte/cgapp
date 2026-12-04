@@ -5,7 +5,6 @@ from services.inscriptions_service import (
     compter_inscriptions_par_activite,
     lister_inscrits_activite,
 )
-from utils.dates_fr import formater_date_fr
 
 
 def _formater_tarif_fr(montant: Decimal | float | int | None) -> str:
@@ -23,7 +22,7 @@ def contenu_inscriptions():
 
     etat = {
         "saison_id": saison_sel_id,
-        "tarif_activite_id": None,
+        "activite_id": None,
         "activite_nom": None,
     }
 
@@ -60,8 +59,8 @@ def contenu_inscriptions():
         with ui.column().classes("w-2/3 min-w-0 flex-1 gap-4"):
             conteneur_detail_inscrits = ui.card().classes("w-full min-w-0 p-4")
 
-    def selectionner_activite(ta_id: int, act_nom: str):
-        etat["tarif_activite_id"] = ta_id
+    def selectionner_activite(act_id: int, act_nom: str):
+        etat["activite_id"] = act_id
         etat["activite_nom"] = act_nom
         rafraichir_liste_activites()
         rafraichir_detail_inscrits()
@@ -83,15 +82,15 @@ def contenu_inscriptions():
             return
 
         # Si aucune sélection ou sélection obsolète, sélectionner la 1ère
-        ids_dispos = [a["id_tarif_activite"] for a in activites_stats]
-        if etat["tarif_activite_id"] not in ids_dispos:
-            etat["tarif_activite_id"] = activites_stats[0]["id_tarif_activite"]
+        ids_dispos = [a["id_activite"] for a in activites_stats]
+        if etat["activite_id"] not in ids_dispos:
+            etat["activite_id"] = activites_stats[0]["id_activite"]
             etat["activite_nom"] = activites_stats[0]["activite_nom"]
 
         with conteneur_liste_activites:
             for act in activites_stats:
-                ta_id = act["id_tarif_activite"]
-                est_actif = ta_id == etat["tarif_activite_id"]
+                act_id = act["id_activite"]
+                est_actif = act_id == etat["activite_id"]
 
                 style_ligne = (
                     "display: flex; align-items: center; justify-content: space-between; "
@@ -103,7 +102,7 @@ def contenu_inscriptions():
                     style_ligne += "background-color: transparent; border-left: 4px solid transparent;"
 
                 ligne = ui.element("div").style(style_ligne)
-                ligne.on("click", lambda _e, t=ta_id, n=act["activite_nom"]: selectionner_activite(t, n))
+                ligne.on("click", lambda _e, a=act_id, n=act["activite_nom"]: selectionner_activite(a, n))
 
                 with ligne:
                     with ui.column().classes("gap-0 min-w-0"):
@@ -118,17 +117,17 @@ def contenu_inscriptions():
 
     def rafraichir_detail_inscrits():
         conteneur_detail_inscrits.clear()
-        ta_id = etat["tarif_activite_id"]
+        act_id = etat["activite_id"]
         act_nom = etat["activite_nom"]
 
         with conteneur_detail_inscrits:
-            if ta_id is None:
+            if act_id is None:
                 ui.label("Sélectionnez une activité à gauche pour consulter les inscrits.").classes(
                     "text-sm text-gray-500 italic"
                 )
                 return
 
-            inscrits = lister_inscrits_activite(ta_id)
+            inscrits = lister_inscrits_activite(act_id, etat["saison_id"])
             total_cotis = sum((Decimal(str(i["tarif_applique"])) for i in inscrits), Decimal("0.00"))
 
             with ui.row().classes("w-full items-center justify-between gap-3 mb-2 flex-wrap"):
@@ -180,7 +179,7 @@ def contenu_inscriptions():
     if options_saisons:
         def _on_saison_change(e):
             etat["saison_id"] = e.value
-            etat["tarif_activite_id"] = None
+            etat["activite_id"] = None
             rafraichir_liste_activites()
             rafraichir_detail_inscrits()
 

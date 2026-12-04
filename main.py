@@ -16,7 +16,7 @@ def page_accueil():
 
 @ui.page("/familles")
 def page_familles():
-    with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
+    with ui.column().classes("w-full max-w-[1600px] mx-auto p-6"):
         contenu_familles()
 
 

@@ -4,7 +4,6 @@ from nicegui import ui
 from services.activites_service import (
     ActiviteErreur,
     creer_activite,
-    enregistrer_tarif_activite,
     lister_activites_avec_tarif_saison,
     modifier_activite,
     supprimer_activite,
@@ -303,6 +302,10 @@ def _bloc_activites():
     conteneur_activites = ui.column().classes("w-full max-w-4xl gap-2")
 
     def ouvrir_dialogue_creation_activite():
+        if select_saison.value is None:
+            ui.notify("Veuillez d'abord créer une saison.", type="warning")
+            return
+
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-lg p-4"):
             ui.label("Nouvelle activité").classes("text-lg font-semibold mb-2")
 
@@ -316,7 +319,6 @@ def _bloc_activites():
                 format="%.2f",
                 suffix="€",
             ).classes("w-full mt-2")
-            c_active = ui.checkbox("Activité active", value=True).classes("mt-2")
 
             def _enregistrer():
                 nom_net = (c_nom.value or "").strip()
@@ -325,13 +327,11 @@ def _bloc_activites():
                     return
                 try:
                     tarif_dec = _valider_montant(c_tarif.value, "Le tarif")
-                    act_id = creer_activite(nom=nom_net, est_active=c_active.value)
-                    if select_saison.value is not None:
-                        enregistrer_tarif_activite(
-                            activite_id=act_id,
-                            saison_id=select_saison.value,
-                            tarif=tarif_dec,
-                        )
+                    creer_activite(
+                        nom=nom_net,
+                        id_saison=select_saison.value,
+                        tarif=tarif_dec,
+                    )
                     dlg.close()
                     ui.notify("Activité ajoutée", type="positive")
                     rafraichir_activites()
@@ -356,24 +356,22 @@ def _bloc_activites():
             )
 
             m_nom = ui.input("Nom de l'activité", value=act["nom"]).classes("w-full")
-            m_active = ui.checkbox(
-                "Activité active", value=bool(act["est_active"])
-            ).classes("mt-2")
 
-            m_tarif = None
-            if sid is not None:
-                valeur_tarif = (
-                    float(act["tarif"]) if act["tarif"] is not None else 0.0
-                )
-                m_tarif = ui.number(
-                    f"Tarif ({options_saisons[sid]})",
-                    value=valeur_tarif,
-                    min=0,
-                    step=1,
-                    precision=2,
-                    format="%.2f",
-                    suffix="€",
-                ).classes("w-full mt-2")
+            valeur_tarif = float(act["tarif"]) if act["tarif"] is not None else 0.0
+            label_tarif = (
+                f"Tarif ({options_saisons[sid]})"
+                if sid is not None and sid in options_saisons
+                else "Tarif"
+            )
+            m_tarif = ui.number(
+                label_tarif,
+                value=valeur_tarif,
+                min=0,
+                step=1,
+                precision=2,
+                format="%.2f",
+                suffix="€",
+            ).classes("w-full mt-2")
 
             def _enregistrer():
                 nom_net = (m_nom.value or "").strip()
@@ -381,18 +379,12 @@ def _bloc_activites():
                     ui.notify("Le nom de l'activité est obligatoire.", type="warning")
                     return
                 try:
+                    tarif_dec = _valider_montant(m_tarif.value, "Le tarif")
                     modifier_activite(
                         activite_id=act["id"],
                         nom=nom_net,
-                        est_active=m_active.value,
+                        tarif=tarif_dec,
                     )
-                    if sid is not None and m_tarif is not None:
-                        tarif_dec = _valider_montant(m_tarif.value, "Le tarif")
-                        enregistrer_tarif_activite(
-                            activite_id=act["id"],
-                            saison_id=sid,
-                            tarif=tarif_dec,
-                        )
                     dlg.close()
                     ui.notify("Activité mise à jour", type="positive")
                     rafraichir_activites()
@@ -457,11 +449,6 @@ def _bloc_activites():
                             ui.label(texte_tarif).classes("text-sm text-gray-600")
 
                         with ui.row().classes("items-center gap-2"):
-                            if act["est_active"]:
-                                ui.badge("Active", color="green")
-                            else:
-                                ui.badge("Inactive", color="grey")
-
                             ui.button(
                                 icon="edit",
                                 on_click=lambda _e, item=act: ouvrir_dialogue_edition_activite(

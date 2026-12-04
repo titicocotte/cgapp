@@ -21,6 +21,7 @@ from services.familles_service import (
     FamilleErreur,
     creer_famille,
     creer_membre,
+    get_bilan_financier_famille,
     get_famille,
     lister_familles,
     lister_membres_famille,
@@ -60,8 +61,8 @@ STYLE_PASTILLE_OK = (
 )
 
 STYLE_MEMBRE_BASE = (
-    "display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; "
-    "border-radius: 6px; font-size: 13px; font-weight: 500; "
+    "display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; "
+    "padding: 8px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; "
     "cursor: pointer; user-select: none;"
 )
 STYLE_MEMBRE_ADH_ACTIF = (
@@ -127,6 +128,7 @@ def contenu_familles():
         "famille_courante": None,
         "membres_courants": [],
         "adherents_saison": lister_ids_adherents_saison(saison_courante_id),
+        "conteneur_total_famille": None,
     }
     lignes_familles_ui: dict[int, tuple[ui.element, ui.label]] = {}
     puces_membres_ui: dict[int, ui.element] = {}
@@ -139,6 +141,37 @@ def contenu_familles():
         puces_membres_ui[membre_id].style(
             _style_puce_membre(est_actif=est_actif, a_adhesion=a_adhesion)
         )
+
+    def rafraichir_total_famille():
+        conteneur = etat.get("conteneur_total_famille")
+        famille = etat.get("famille_courante")
+        if conteneur is None or not famille:
+            return
+
+        conteneur.clear()
+        bilan = get_bilan_financier_famille(famille["id"], saison_courante_id)
+        with conteneur:
+            if saison_courante_id is None:
+                return
+            with ui.column().classes(
+                "w-full gap-1 p-3 bg-blue-50 border border-blue-200 rounded-lg"
+            ):
+                with ui.row().classes("w-full items-center justify-between"):
+                    titre_bilan = (
+                        f"Total à payer ({libelle_saison_courante})"
+                        if libelle_saison_courante
+                        else "Total à payer (saison)"
+                    )
+                    ui.label(titre_bilan).classes(
+                        "text-sm font-semibold text-blue-900"
+                    )
+                    ui.label(
+                        _formater_tarif_fr(bilan["total_general"])
+                    ).classes("text-lg font-bold text-blue-900")
+                ui.label(
+                    f"Adhésions : {_formater_tarif_fr(bilan['total_adhesions'])}  •  "
+                    f"Activités : {_formater_tarif_fr(bilan['total_activites'])}"
+                ).classes("text-xs text-blue-800")
 
     # --- EN-TÊTE ---
     with ui.row().classes("w-full items-center justify-between mb-3"):
@@ -155,12 +188,12 @@ def contenu_familles():
                 on_click=lambda: ui.navigate.to("/"),
             ).props("flat")
 
-    # --- DISPOSITION PRINCIPALE EN 2 COLONNES ---
-    with ui.row().classes("w-full items-start gap-4 no-wrap"):
+    # --- DISPOSITION PRINCIPALE EN 3 COLONNES ---
+    with ui.grid().classes("w-full grid-cols-1 lg:grid-cols-12 gap-4 items-start"):
         # =========================================================
         # ZONE 1 (GAUCHE) : RECHERCHE + LISTE COMPACTE DES FAMILLES
         # =========================================================
-        with ui.card().classes("w-1/3 min-w-[320px] p-3"):
+        with ui.card().classes("lg:col-span-3 w-full min-w-0 p-3"):
             champ_recherche = ui.input(
                 placeholder="Rechercher (nom, prénom, ville, tél...)",
             ).props("clearable dense outlined debounce=250").classes("w-full mb-2")
@@ -169,15 +202,18 @@ def contenu_familles():
 
             label_compteur = ui.label("").classes("text-xs text-gray-500 mb-2")
 
-            with ui.scroll_area().classes("w-full h-[72vh] pr-1"):
+            with ui.scroll_area().classes("w-full h-[76vh] pr-1"):
                 conteneur_liste_familles = ui.column().classes("w-full gap-1")
 
         # =========================================================
-        # COLONNE DROITE : DÉTAIL FAMILLE + MEMBRES + DÉTAIL MEMBRE
+        # ZONE 2 (MILIEU) : DÉTAIL FAMILLE + BOUTONS DES MEMBRES
         # =========================================================
-        with ui.column().classes("w-2/3 min-w-0 flex-1 gap-4"):
-            conteneur_detail_famille = ui.card().classes("w-full min-w-0 p-4")
-            conteneur_detail_membre = ui.card().classes("w-full min-w-0 p-4")
+        conteneur_detail_famille = ui.card().classes("lg:col-span-4 w-full min-w-0 p-4")
+
+        # =========================================================
+        # ZONE 3 (DROITE) : DÉTAIL MEMBRE + ADHÉSION + INSCRIPTIONS
+        # =========================================================
+        conteneur_detail_membre = ui.card().classes("lg:col-span-5 w-full min-w-0 p-4")
 
     # --- DIALOGUES CRUD FAMILLE ---
 
@@ -575,6 +611,7 @@ def contenu_familles():
                         else "Adhésion mise à jour",
                         type="positive",
                     )
+                    rafraichir_total_famille()
                     rafraichir_detail_membre(
                         etat["famille_courante"],
                         membre,
@@ -609,6 +646,7 @@ def contenu_familles():
                     _maj_style_puce_membre(int(membre["id"]))
                     dlg.close()
                     ui.notify("Adhésion retirée", type="positive")
+                    rafraichir_total_famille()
                     rafraichir_detail_membre(
                         etat["famille_courante"],
                         membre,
@@ -642,15 +680,15 @@ def contenu_familles():
 
         nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
         options_acts = {
-            act["id_tarif_activite"]: f"{act['activite_nom']} — {_formater_tarif_fr(act['tarif_catalogue'])}"
+            act["id_activite"]: f"{act['activite_nom']} — {_formater_tarif_fr(act['tarif_catalogue'])}"
             for act in activites_dispos
         }
-        tarifs_par_ta = {
-            act["id_tarif_activite"]: act["tarif_catalogue"]
+        tarifs_par_act = {
+            act["id_activite"]: act["tarif_catalogue"]
             for act in activites_dispos
         }
 
-        premier_id = activites_dispos[0]["id_tarif_activite"]
+        premier_id = activites_dispos[0]["id_activite"]
 
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
             ui.label(f"Inscrire à une activité — {nom_complet}").classes(
@@ -663,16 +701,16 @@ def contenu_familles():
                 label="Activité *",
             ).classes("w-full")
 
-            tarif_initial = f"{Decimal(str(tarifs_par_ta[premier_id])).quantize(Decimal('0.01'))}"
+            tarif_initial = f"{Decimal(str(tarifs_par_act[premier_id])).quantize(Decimal('0.01'))}"
             champ_tarif = ui.input(
                 "Tarif appliqué (€) *",
                 value=tarif_initial,
             ).classes("w-full mt-2")
 
             def _on_activite_change(e):
-                ta_sel = e.value
-                if ta_sel in tarifs_par_ta:
-                    t_cat = tarifs_par_ta[ta_sel]
+                act_sel = e.value
+                if act_sel in tarifs_par_act:
+                    t_cat = tarifs_par_act[act_sel]
                     champ_tarif.value = f"{Decimal(str(t_cat)).quantize(Decimal('0.01'))}"
 
             sel_activite.on_value_change(_on_activite_change)
@@ -686,12 +724,14 @@ def contenu_familles():
                 try:
                     inscrire_membre(
                         membre_id=membre["id"],
-                        id_tarif_activite=sel_activite.value,
+                        id_activite=sel_activite.value,
+                        id_saison=saison_courante_id,
                         tarif_applique=champ_tarif.value or "0.00",
                         notes=champ_notes.value,
                     )
                     dlg.close()
                     ui.notify("Inscription enregistrée", type="positive")
+                    rafraichir_total_famille()
                     rafraichir_detail_membre(etat["famille_courante"], membre)
                 except InscriptionErreur as exc:
                     ui.notify(str(exc), type="warning")
@@ -734,6 +774,7 @@ def contenu_familles():
                     )
                     dlg.close()
                     ui.notify("Inscription modifiée", type="positive")
+                    rafraichir_total_famille()
                     rafraichir_detail_membre(etat["famille_courante"], membre)
                 except InscriptionErreur as exc:
                     ui.notify(str(exc), type="warning")
@@ -761,6 +802,7 @@ def contenu_familles():
                     supprimer_inscription(inscription["id"])
                     dlg.close()
                     ui.notify("Inscription supprimée", type="positive")
+                    rafraichir_total_famille()
                     rafraichir_detail_membre(etat["famille_courante"], membre)
                 except Exception as exc:
                     dlg.close()
@@ -876,6 +918,7 @@ def contenu_familles():
 
         if not famille:
             etat["membres_courants"] = []
+            etat["conteneur_total_famille"] = None
             with conteneur_detail_famille:
                 ui.label("Sélectionnez une famille dans la liste de gauche.").classes(
                     "text-sm text-gray-500 italic"
@@ -971,7 +1014,7 @@ def contenu_familles():
                     "text-sm text-gray-500 italic"
                 )
             else:
-                with ui.row().classes("w-full gap-2 flex-wrap"):
+                with ui.column().classes("w-full gap-2"):
                     for m in membres:
                         mid = int(m["id"])
                         est_actif = mid == etat["membre_id"]
@@ -993,11 +1036,18 @@ def contenu_familles():
                             lambda _e, target_mid=mid: selectionner_membre(target_mid),
                         )
                         with puce:
-                            ui.icon("person").classes("text-base")
-                            ui.label(label_texte)
+                            with ui.row().classes("items-center gap-2 min-w-0"):
+                                ui.icon("person").classes("text-base shrink-0")
+                                ui.label(label_texte).classes("truncate")
+                            ui.icon("chevron_right").classes("text-base opacity-60 shrink-0")
 
                         puces_membres_ui[mid] = puce
 
+            ui.separator().classes("my-3")
+            conteneur_total = ui.column().classes("w-full")
+            etat["conteneur_total_famille"] = conteneur_total
+
+        rafraichir_total_famille()
         rafraichir_detail_membre(famille, membre_actif)
 
     # --- RENDU ZONE 3 : DÉTAIL MEMBRE + ADHÉSION + INSCRIPTIONS ---

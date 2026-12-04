@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 import psycopg
 from db.connexion import get_connexion
 
@@ -431,3 +432,43 @@ def supprimer_membre(membre_id: int) -> None:
         raise FamilleErreur(
             "Suppression impossible : ce membre possède déjà des inscriptions."
         ) from exc
+
+
+def get_bilan_financier_famille(famille_id: int, saison_id: int | None) -> dict:
+    """Calcule le montant total dû par une famille sur une saison (adhésions + activités)."""
+    if saison_id is None:
+        return {
+            "total_adhesions": Decimal("0.00"),
+            "total_activites": Decimal("0.00"),
+            "total_general": Decimal("0.00"),
+        }
+
+    sql = """
+        SELECT
+            COALESCE((
+                SELECT SUM(a.tarif_applique)
+                FROM public.adhesions a
+                JOIN public.membres m ON m.id = a.id_membre
+                WHERE m.id_famille = %s
+                  AND a.id_saison = %s
+            ), 0.00) AS total_adhesions,
+            COALESCE((
+                SELECT SUM(i.tarif_applique)
+                FROM public.inscriptions i
+                JOIN public.membres m ON m.id = i.id_membre
+                WHERE m.id_famille = %s
+                  AND i.id_saison = %s
+            ), 0.00) AS total_activites
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (famille_id, saison_id, famille_id, saison_id))
+            ligne = cur.fetchone()
+
+    total_adh = Decimal(str(ligne["total_adhesions"] or "0.00")).quantize(Decimal("0.01"))
+    total_act = Decimal(str(ligne["total_activites"] or "0.00")).quantize(Decimal("0.01"))
+    return {
+        "total_adhesions": total_adh,
+        "total_activites": total_act,
+        "total_general": total_adh + total_act,
+    }
