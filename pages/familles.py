@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 from nicegui import ui
+from pages.remises_dialogue import ajouter_bouton_gestion_remises
 from services.adhesions_service import (
     AdhesionErreur,
     enregistrer_adhesion,
@@ -30,6 +31,7 @@ from services.familles_service import (
     supprimer_famille,
     supprimer_membre,
 )
+from services.remises_service import get_total_remises_membre
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
 
@@ -152,15 +154,23 @@ def contenu_familles():
         bilan = get_bilan_financier_famille(famille["id"], saison_courante_id)
         with conteneur:
             if saison_courante_id is None:
+                ui.label("Aucune saison courante configurée.").classes(
+                    "text-sm text-gray-500 italic"
+                )
+                ajouter_bouton_gestion_remises(
+                    famille["id"],
+                    saison_courante_id,
+                    on_change=rafraichir_remises_famille,
+                )
                 return
             with ui.column().classes(
                 "w-full gap-1 p-3 bg-blue-50 border border-blue-200 rounded-lg"
             ):
                 with ui.row().classes("w-full items-center justify-between"):
                     titre_bilan = (
-                        f"Total à payer ({libelle_saison_courante})"
+                        f"Total après remises ({libelle_saison_courante})"
                         if libelle_saison_courante
-                        else "Total à payer (saison)"
+                        else "Total après remises (saison)"
                     )
                     ui.label(titre_bilan).classes(
                         "text-sm font-semibold text-blue-900"
@@ -172,6 +182,25 @@ def contenu_familles():
                     f"Adhésions : {_formater_tarif_fr(bilan['total_adhesions'])}  •  "
                     f"Activités : {_formater_tarif_fr(bilan['total_activites'])}"
                 ).classes("text-xs text-blue-800")
+                ui.label(
+                    f"Total des remises : {_formater_tarif_fr(bilan['total_remises'])}"
+                ).classes("text-xs text-green-800 font-semibold")
+                ajouter_bouton_gestion_remises(
+                    famille["id"],
+                    saison_courante_id,
+                    on_change=rafraichir_remises_famille,
+                )
+
+    def rafraichir_remises_famille():
+        rafraichir_total_famille()
+        famille = etat.get("famille_courante")
+        if not famille:
+            return
+        membre = next(
+            (m for m in etat["membres_courants"] if m["id"] == etat["membre_id"]),
+            None,
+        )
+        rafraichir_detail_membre(famille, membre)
 
     # --- EN-TÊTE ---
     with ui.row().classes("w-full items-center justify-between mb-3"):
@@ -1159,6 +1188,9 @@ def contenu_familles():
                 if saison_courante_id is not None
                 else None
             )
+            total_remises_membre = get_total_remises_membre(
+                famille["id"], membre["id"], saison_courante_id
+            )
 
             with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
                 with ui.row().classes("items-center gap-2"):
@@ -1209,6 +1241,22 @@ def contenu_familles():
                 tarif_txt = f"Tarif : {_formater_tarif_fr(adhesion.get('tarif_applique'))}"
                 ui.label(f"{tarif_txt}  •  {cert_txt}").classes(
                     "text-sm text-gray-700 mt-1"
+                )
+
+            with ui.row().classes("w-full items-center justify-between gap-2 mt-2"):
+                ui.label(
+                    f"Remises du membre : {_formater_tarif_fr(total_remises_membre)}"
+                ).classes("text-sm text-green-800 font-semibold")
+
+                def rafraichir_remises_membre():
+                    rafraichir_total_famille()
+                    rafraichir_detail_membre(etat["famille_courante"], membre)
+
+                ajouter_bouton_gestion_remises(
+                    famille["id"],
+                    saison_courante_id,
+                    membre_id=membre["id"],
+                    on_change=rafraichir_remises_membre,
                 )
 
             # --- BLOC INSCRIPTIONS AUX ACTIVITÉS ---

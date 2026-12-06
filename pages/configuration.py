@@ -16,6 +16,13 @@ from services.saisons_service import (
     modifier_saison,
     supprimer_saison,
 )
+from services.param_remises_service import (
+    ParamRemiseErreur,
+    creer_param_remise,
+    lister_param_remises,
+    modifier_param_remise,
+    supprimer_param_remise,
+)
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
 
@@ -468,6 +475,174 @@ def _bloc_activites():
     rafraichir_activites()
 
 
+def _bloc_remises():
+    saisons = lister_saisons()
+    options_saisons = {s["id"]: f"{s['code']} — {s['nom']}" for s in saisons}
+    saison_active = next((s for s in saisons if s["est_active"]), None)
+    saison_defaut = (
+        saison_active["id"] if saison_active else (saisons[0]["id"] if saisons else None)
+    )
+
+    with ui.row().classes("w-full max-w-4xl items-center justify-between mb-4 gap-4"):
+        ui.label("Règles de remises automatiques").classes("text-lg font-semibold")
+        with ui.row().classes("items-center gap-2"):
+            select_saison = ui.select(
+                options=options_saisons,
+                value=saison_defaut,
+                label="Saison",
+            ).classes("w-64")
+            ui.button(
+                "Nouvelle règle",
+                icon="add",
+                on_click=lambda: ouvrir_dialogue_param_remise(),
+            )
+
+    conteneur_param_remises = ui.column().classes("w-full max-w-4xl gap-2")
+
+    def ouvrir_dialogue_param_remise(parametre: dict | None = None):
+        if select_saison.value is None:
+            ui.notify("Veuillez d'abord créer une saison.", type="warning")
+            return
+
+        est_modification = parametre is not None
+        titre = "Modifier la règle de remise" if est_modification else "Nouvelle règle de remise"
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-2xl p-4"):
+            ui.label(titre).classes("text-lg font-semibold mb-2")
+            nom_input = ui.input(
+                "Nom", value=parametre["nom"] or "" if parametre else ""
+            ).classes("w-full")
+            regle_input = ui.textarea(
+                "Règle", value=parametre["regle"] or "" if parametre else ""
+            ).classes("w-full")
+            formule_input = ui.textarea(
+                "Formule", value=parametre["formule"] or "" if parametre else ""
+            ).classes("w-full mt-2")
+            priorite_input = ui.number(
+                "Priorité (facultative)",
+                value=parametre["priorite"] if parametre else None,
+                step=1,
+                precision=0,
+            ).classes("w-full mt-2")
+            actif_input = ui.checkbox(
+                "Règle active",
+                value=bool(parametre["est_active"]) if parametre else False,
+            ).classes("mt-2")
+
+            def _enregistrer():
+                try:
+                    if est_modification:
+                        modifier_param_remise(
+                            parametre["id"],
+                            parametre["id_saison"],
+                            nom_input.value,
+                            regle_input.value,
+                            formule_input.value,
+                            actif_input.value,
+                            priorite_input.value,
+                        )
+                        message = "Paramètre de remise mis à jour"
+                    else:
+                        creer_param_remise(
+                            select_saison.value,
+                            nom_input.value,
+                            regle_input.value,
+                            formule_input.value,
+                            actif_input.value,
+                            priorite_input.value,
+                        )
+                        message = "Paramètre de remise ajouté"
+                    dlg.close()
+                    ui.notify(message, type="positive")
+                    rafraichir_liste()
+                except ParamRemiseErreur as exc:
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Enregistrer", on_click=_enregistrer)
+
+        dlg.open()
+
+    def ouvrir_dialogue_suppression(parametre: dict):
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label("Confirmer la suppression").classes("text-lg font-semibold mb-2")
+            ui.label(f"Supprimer le paramètre de remise « {parametre['nom']} » ?").classes(
+                "text-sm text-gray-700"
+            )
+
+            def _confirmer():
+                try:
+                    supprimer_param_remise(parametre["id"])
+                    dlg.close()
+                    ui.notify("Paramètre de remise supprimé", type="positive")
+                    rafraichir_liste()
+                except ParamRemiseErreur as exc:
+                    dlg.close()
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    dlg.close()
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Supprimer", color="negative", on_click=_confirmer)
+
+        dlg.open()
+
+    def rafraichir_liste():
+        conteneur_param_remises.clear()
+        parametres = lister_param_remises(select_saison.value)
+        with conteneur_param_remises:
+            if not parametres:
+                ui.label("Aucun paramètre de remise enregistré.").classes("text-gray-500")
+                return
+
+            for parametre in parametres:
+                with ui.card().classes("w-full p-3"):
+                    with ui.row().classes("w-full items-center justify-between"):
+                        ui.label(parametre["nom"] or "Sans nom").classes(
+                            "text-base font-semibold"
+                        )
+                        with ui.row().classes("items-center gap-2"):
+                            ui.badge(
+                                "Active" if parametre["est_active"] else "Inactive",
+                                color="green" if parametre["est_active"] else "grey",
+                            )
+                            ui.button(
+                                icon="edit",
+                                on_click=lambda _e, item=parametre: ouvrir_dialogue_param_remise(
+                                    item
+                                ),
+                            ).props("flat round dense").tooltip("Modifier")
+                            ui.button(
+                                icon="delete",
+                                color="negative",
+                                on_click=lambda _e, item=parametre: ouvrir_dialogue_suppression(
+                                    item
+                                ),
+                            ).props("flat round dense").tooltip("Supprimer")
+
+                    priorite = parametre["priorite"]
+                    ui.label(
+                        f"Priorité : {priorite}" if priorite is not None else "Sans priorité"
+                    ).classes("text-sm text-gray-600")
+                    if parametre["regle"]:
+                        ui.label("Règle").classes("text-sm font-medium mt-2")
+                        ui.label(parametre["regle"]).classes(
+                            "text-sm whitespace-pre-wrap"
+                        )
+                    if parametre["formule"]:
+                        ui.label("Formule").classes("text-sm font-medium mt-2")
+                        ui.label(parametre["formule"]).classes(
+                            "text-sm whitespace-pre-wrap"
+                        )
+
+    select_saison.on_value_change(lambda _e: rafraichir_liste())
+    rafraichir_liste()
+
+
 def contenu_configuration():
     with ui.row().classes("w-full items-center justify-between mb-4"):
         ui.label("Configuration").classes("text-2xl font-bold")
@@ -480,6 +655,7 @@ def contenu_configuration():
     with ui.tabs().classes("w-full max-w-4xl") as onglets:
         tab_saisons = ui.tab("Saisons", icon="calendar_month")
         tab_activites = ui.tab("Activités", icon="sports_gymnastics")
+        tab_remises = ui.tab("Remises", icon="percent")
         tab_autres = ui.tab("Autres", icon="tune")
 
     with ui.tab_panels(onglets, value=tab_saisons).classes("w-full max-w-4xl mt-4"):
@@ -488,6 +664,9 @@ def contenu_configuration():
 
         with ui.tab_panel(tab_activites):
             _bloc_activites()
+
+        with ui.tab_panel(tab_remises):
+            _bloc_remises()
 
         with ui.tab_panel(tab_autres):
             ui.label("Autres paramètres de l'association à venir.").classes(

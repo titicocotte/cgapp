@@ -435,11 +435,12 @@ def supprimer_membre(membre_id: int) -> None:
 
 
 def get_bilan_financier_famille(famille_id: int, saison_id: int | None) -> dict:
-    """Calcule le montant total dû par une famille sur une saison (adhésions + activités)."""
+    """Calcule le bilan saisonnier d'une famille, remises déduites."""
     if saison_id is None:
         return {
             "total_adhesions": Decimal("0.00"),
             "total_activites": Decimal("0.00"),
+            "total_remises": Decimal("0.00"),
             "total_general": Decimal("0.00"),
         }
 
@@ -458,17 +459,28 @@ def get_bilan_financier_famille(famille_id: int, saison_id: int | None) -> dict:
                 JOIN public.membres m ON m.id = i.id_membre
                 WHERE m.id_famille = %s
                   AND i.id_saison = %s
-            ), 0.00) AS total_activites
+            ), 0.00) AS total_activites,
+            COALESCE((
+                SELECT SUM(r.montant_remise)
+                FROM public.remises r
+                WHERE r.id_famille = %s
+                  AND r.id_saison = %s
+            ), 0.00) AS total_remises
     """
     with get_connexion() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (famille_id, saison_id, famille_id, saison_id))
+            cur.execute(
+                sql,
+                (famille_id, saison_id, famille_id, saison_id, famille_id, saison_id),
+            )
             ligne = cur.fetchone()
 
     total_adh = Decimal(str(ligne["total_adhesions"] or "0.00")).quantize(Decimal("0.01"))
     total_act = Decimal(str(ligne["total_activites"] or "0.00")).quantize(Decimal("0.01"))
+    total_remises = Decimal(str(ligne["total_remises"] or "0.00")).quantize(Decimal("0.01"))
     return {
         "total_adhesions": total_adh,
         "total_activites": total_act,
-        "total_general": total_adh + total_act,
+        "total_remises": total_remises,
+        "total_general": total_adh + total_act - total_remises,
     }
