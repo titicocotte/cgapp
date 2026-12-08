@@ -30,15 +30,16 @@ def lister_saisons() -> list[dict]:
 
 
 def get_saison_courante(saisons: list[dict] | None = None) -> dict | None:
+    """Retourne la saison courante (colonne est_active = True) ou la première de la liste.
+
+    La colonne de référence dans la table saisons est est_active. Les noms
+    obsolètes active et courante ne sont plus testés pour éviter toute incohérence.
+    """
     liste = saisons if saisons is not None else lister_saisons()
     if not liste:
         return None
     for s in liste:
-        if (
-            s.get("active") is True
-            or s.get("est_active") is True
-            or s.get("courante") is True
-        ):
+        if s.get("est_active") is True:
             return s
     return liste[0]
 

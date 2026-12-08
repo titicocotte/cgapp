@@ -12,13 +12,24 @@ _pool: ConnectionPool | None = None
 
 
 def get_conninfo() -> str:
-    """Construit la chaîne de connexion PostgreSQL à partir des variables d'environnement."""
+    """Construit la chaîne de connexion PostgreSQL à partir des variables d'environnement.
+
+    Le mot de passe doit impérativement être fourni via la variable d'environnement
+    PGPASSWORD (fichier .env). Aucune valeur par défaut en dur n'est acceptée pour
+    des raisons de sécurité.
+    """
+    password = os.getenv("PGPASSWORD")
+    if not password:
+        raise RuntimeError(
+            "La variable d'environnement PGPASSWORD est manquante. "
+            "Copiez .env.example vers .env et configurez votre mot de passe PostgreSQL."
+        )
     return psycopg.conninfo.make_conninfo(
         host=os.getenv("PGHOST", "localhost"),
         port=int(os.getenv("PGPORT", "5432")),
         dbname=os.getenv("PGDATABASE", "CGDB"),
         user=os.getenv("PGUSER", "postgres"),
-        password=os.getenv("PGPASSWORD", "TCmac5353!?1"),
+        password=password,
     )
 
 
