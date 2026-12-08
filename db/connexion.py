@@ -18,7 +18,7 @@ def get_conninfo() -> str:
         port=int(os.getenv("PGPORT", "5432")),
         dbname=os.getenv("PGDATABASE", "CGDB"),
         user=os.getenv("PGUSER", "postgres"),
-        password=os.getenv("PGPASSWORD", "TCmac5353!?1"),
+        password=os.getenv("PGPASSWORD"),
     )
 
 
