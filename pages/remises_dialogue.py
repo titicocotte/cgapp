@@ -35,36 +35,27 @@ def ajouter_bouton_gestion_remises(
             else (saison_active or (saisons[0] if saisons else {})).get("id")
         )
 
-        with ui.dialog() as dialogue, ui.card().classes("w-full max-w-3xl p-6 rounded-xl shadow-xl"):
-            # En-tête de la boîte de dialogue
-            with ui.row().classes("w-full items-center justify-between pb-2 border-b border-gray-100"):
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon("sell", color="primary", size="sm")
-                    titre = "Remises du membre" if membre_id is not None else "Remises de la famille"
-                    ui.label(titre).classes("text-xl font-bold text-slate-800")
-                ui.button(icon="close", on_click=dialogue.close).props("flat round dense").classes("text-gray-400")
+        with ui.dialog() as dialogue, ui.card().classes("w-full max-w-3xl p-5"):
+            titre = "Remises du membre" if membre_id is not None else "Remises de la famille"
+            ui.label(titre).classes("text-lg font-semibold mb-2")
 
-            # Barre de filtre et d'action
-            with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap mt-2"):
-                with ui.row().classes("items-center gap-2 flex-grow"):
-                    select_saison = ui.select(
-                        {0: "Toutes les saisons", **options_saisons},
-                        value=saison_initiale or 0,
-                        label="Saison",
-                    ).classes("w-64").props("outlined dense")
-                    select_saison.add_slot("prepend", '<q-icon name="calendar_today" />')
-
-                bouton_ajouter = ui.button("Nouvelle remise", icon="add_circle", on_click=lambda: ouvrir_formulaire()).props(
-                    "unelevated color=primary"
+            with ui.row().classes("w-full items-end gap-3 flex-wrap"):
+                select_saison = ui.select(
+                    {0: "Toutes les saisons", **options_saisons},
+                    value=saison_initiale or 0,
+                    label="Saison",
+                ).classes("w-64")
+                bouton_ajouter = ui.button("Nouvelle remise", icon="add").props(
+                    "color=primary"
                 )
                 if not saisons:
                     bouton_ajouter.disable()
 
-            conteneur_liste = ui.column().classes("w-full gap-3 mt-4")
+            conteneur_liste = ui.column().classes("w-full gap-2 mt-3")
 
             def fermer_et_actualiser(message: str):
                 dialogue.close()
-                ui.notify(message, type="positive", icon="check_circle")
+                ui.notify(message, type="positive")
                 if on_change:
                     on_change()
 
@@ -81,69 +72,46 @@ def ajouter_bouton_gestion_remises(
                     famille_id=famille_id,
                     membre_id=membre_id,
                 )
-                
-                total_saison = sum((Decimal(str(r["montant_remise"])) for r in remises), Decimal("0.00"))
-
                 with conteneur_liste:
-                    # Résumé global du montant total des remises affichées
-                    if remises:
-                        with ui.row().classes("w-full justify-between items-center px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900"):
-                            ui.label("Total des remises sur la sélection :").classes("text-sm font-medium")
-                            ui.label(f"-{_formater_montant(total_saison)}").classes("text-base font-bold text-emerald-700")
-
                     if not remises:
-                        with ui.column().classes("w-full items-center justify-center p-8 border border-dashed border-gray-200 rounded-xl bg-gray-50/50"):
-                            ui.icon("local_offer", size="md", color="gray")
-                            ui.label("Aucune remise pour cette sélection.").classes("text-sm text-gray-500 italic mt-2")
+                        ui.label("Aucune remise pour cette sélection.").classes(
+                            "text-sm text-gray-500 italic"
+                        )
                         return
 
                     for remise in remises:
-                        est_auto = remise["type_remise"] == "AUTOMATIQUE"
-                        border_color = "border-l-4 border-l-emerald-500" if est_auto else "border-l-4 border-l-indigo-500"
-                        
-                        with ui.card().classes(f"w-full p-4 bg-white border border-slate-100 shadow-sm rounded-lg {border_color}"):
-                            with ui.row().classes("w-full items-start justify-between gap-3 flex-wrap"):
-                                with ui.column().classes("gap-1 min-w-0 flex-grow"):
-                                    # Entête de la remise avec badges (sans la saison qui est implicite)
-                                    with ui.row().classes("items-center gap-2 flex-wrap"):
-                                        if est_auto:
-                                            ui.badge("⚡ Automatique", color="teal-6").props("rounded text-caption")
-                                        else:
-                                            ui.badge("✍️ Manuelle", color="indigo-6").props("rounded text-caption")
-                                        
-                                        # Chip Membre vs Famille
-                                        if remise["membre"]:
-                                            ui.badge(f"👤 {remise['membre']}", color="blue-1").classes("text-blue-900 font-medium")
-                                        else:
-                                            ui.badge("👨‍👩‍👧‍👦 Famille entière", color="purple-1").classes("text-purple-900 font-medium")
-
-                                    # Montant et détails
-                                    with ui.row().classes("items-baseline gap-2 mt-1"):
-                                        ui.label(f"-{_formater_montant(remise['montant_remise'])}").classes("text-xl font-bold text-emerald-700")
-                                        if remise.get("id_param_remise"):
-                                            ui.label(f"(Règle #{remise['id_param_remise']})").classes("text-xs text-gray-400")
-
-                                    # Note / motif si disponible
+                        with ui.card().classes("w-full p-3 bg-gray-50"):
+                            with ui.row().classes(
+                                "w-full items-center justify-between gap-3 flex-wrap"
+                            ):
+                                with ui.column().classes("gap-1 min-w-0"):
+                                    ui.label(
+                                        _formater_montant(remise["montant_remise"])
+                                    ).classes("font-semibold")
+                                    ui.label(
+                                        f"{remise['saison_code']} — {remise['saison_nom']}  •  "
+                                        f"{remise['membre'] or 'Famille entière'}  •  "
+                                        f"{remise['type_remise'].capitalize()}"
+                                    ).classes("text-sm text-gray-700")
                                     if remise.get("note"):
-                                        with ui.row().classes("w-full mt-2 p-2 bg-amber-50/60 border-l-2 border-amber-300 rounded-r text-xs text-amber-900 items-start gap-1"):
-                                            ui.icon("notes", size="xs").classes("mt-0.5 text-amber-600")
-                                            ui.label(remise["note"]).classes("whitespace-pre-wrap")
-
-                                # Actions sur la remise
-                                if not est_auto:
+                                        ui.label(remise["note"]).classes(
+                                            "text-sm whitespace-pre-wrap"
+                                        )
+                                if remise["type_remise"] == "MANUELLE":
                                     with ui.row().classes("items-center gap-1"):
                                         ui.button(
                                             icon="edit",
                                             on_click=lambda r=remise: ouvrir_formulaire(r),
-                                        ).props("flat round dense color=primary").tooltip("Modifier cette remise")
+                                        ).props("flat round dense").tooltip("Modifier")
                                         ui.button(
                                             icon="delete",
+                                            color="negative",
                                             on_click=lambda r=remise: confirmer_suppression(r),
-                                        ).props("flat round dense color=negative").tooltip("Supprimer cette remise")
+                                        ).props("flat round dense").tooltip("Supprimer")
                                 else:
-                                    with ui.row().classes("items-center px-2 py-1 bg-gray-100 rounded text-gray-500 gap-1"):
-                                        ui.icon("lock", size="xs")
-                                        ui.label("Calculée auto").classes("text-xs")
+                                    ui.label(
+                                        "Calculée automatiquement — modification et suppression indisponibles."
+                                    ).classes("text-xs text-gray-500")
 
             def ouvrir_formulaire(remise: dict | None = None):
                 saison_defaut = (
@@ -167,10 +135,10 @@ def ajouter_bouton_gestion_remises(
                         )
                     }
                 else:
-                    options_membres = {0: "👨‍👩‍👧‍👦 Famille entière"}
+                    options_membres = {0: "Famille entière"}
                     options_membres.update(
                         {
-                            m["id"]: f"👤 {m['prenom']} {m['nom']}".strip()
+                            m["id"]: f"{m['prenom']} {m['nom']}".strip()
                             for m in membres
                         }
                     )
@@ -180,52 +148,42 @@ def ajouter_bouton_gestion_remises(
                     else (membre_id or 0)
                 )
 
-                with ui.dialog() as formulaire, ui.card().classes("w-full max-w-lg p-6 rounded-xl shadow-xl"):
-                    with ui.row().classes("w-full items-center justify-between pb-2 border-b border-gray-100 mb-3"):
-                        with ui.row().classes("items-center gap-2"):
-                            ui.icon("edit_note" if remise else "post_add", color="primary", size="sm")
-                            ui.label("Modifier la remise" if remise else "Saisie d'une remise manuelle").classes("text-lg font-bold text-slate-800")
-                        ui.button(icon="close", on_click=formulaire.close).props("flat round dense").classes("text-gray-400")
-
-                    with ui.column().classes("w-full gap-3"):
-                        saison_select = ui.select(
-                            options_saisons,
-                            value=saison_defaut,
-                            label="Saison concernée",
-                        ).classes("w-full").props("outlined dense")
-                        saison_select.add_slot("prepend", '<q-icon name="calendar_month" />')
-
-                        membre_select = ui.select(
-                            options_membres,
-                            value=membre_defaut,
-                            label="Bénéficiaire de la remise",
-                        ).classes("w-full").props("outlined dense")
-                        membre_select.add_slot("prepend", '<q-icon name="person" />')
-
-                        montant_input = ui.number(
-                            "Montant de la remise",
-                            value=float(remise["montant_remise"]) if remise else None,
-                            min=0.01,
-                            step=1,
-                            precision=2,
-                            format="%.2f",
-                            suffix="€",
-                        ).classes("w-full").props("outlined dense")
-                        montant_input.add_slot("prepend", '<q-icon name="euro" />')
-
-                        parametre_input = ui.number(
-                            "ID Règle de remise (Facultatif)",
-                            value=remise["id_param_remise"] if remise else None,
-                            min=1,
-                            step=1,
-                            precision=0,
-                        ).classes("w-full").props("outlined dense")
-                        parametre_input.add_slot("prepend", '<q-icon name="numbers" />')
-
-                        note_input = ui.textarea(
-                            "Motif / Remarque", value=remise["note"] if remise else ""
-                        ).classes("w-full").props("outlined dense placeholder='Ex: Remise exceptionnelle accordée par le bureau'")
-                        note_input.add_slot("prepend", '<q-icon name="notes" />')
+                with ui.dialog() as formulaire, ui.card().classes("w-full max-w-xl p-5"):
+                    ui.label("Modifier la remise" if remise else "Nouvelle remise").classes(
+                        "text-lg font-semibold mb-2"
+                    )
+                    saison_select = ui.select(
+                        options_saisons,
+                        value=saison_defaut,
+                        label="Saison",
+                    ).classes("w-full")
+                    membre_select = ui.select(
+                        options_membres,
+                        value=membre_defaut,
+                        label="Membre (facultatif)",
+                    ).classes("w-full mt-2")
+                    ui.label(
+                        "Le paramètre de remise est facultatif. Saisissez son identifiant PostgreSQL."
+                    ).classes("text-xs text-gray-500 mt-3")
+                    parametre_input = ui.number(
+                        "ID du paramètre de remise",
+                        value=remise["id_param_remise"] if remise else None,
+                        min=1,
+                        step=1,
+                        precision=0,
+                    ).classes("w-full")
+                    montant_input = ui.number(
+                        "Montant de la remise",
+                        value=float(remise["montant_remise"]) if remise else None,
+                        min=0.01,
+                        step=1,
+                        precision=2,
+                        format="%.2f",
+                        suffix="€",
+                    ).classes("w-full mt-2")
+                    note_input = ui.textarea(
+                        "Note", value=remise["note"] if remise else ""
+                    ).classes("w-full mt-2")
 
                     def enregistrer():
                         try:
@@ -240,31 +198,28 @@ def ajouter_bouton_gestion_remises(
                             )
                             if remise:
                                 modifier_remise(remise["id"], *valeurs)
-                                message = "Remise modifiée avec succès."
+                                message = "Remise modifiée."
                             else:
                                 creer_remise(*valeurs)
-                                message = "Remise ajoutée avec succès."
+                                message = "Remise ajoutée."
                             formulaire.close()
                             fermer_et_actualiser(message)
                         except (RemiseErreur, ValueError) as exc:
-                            ui.notify(str(exc), type="negative", icon="error")
+                            ui.notify(str(exc), type="negative")
 
-                    with ui.row().classes("w-full justify-end gap-2 mt-4 pt-2 border-t border-gray-100"):
-                        ui.button("Annuler", on_click=formulaire.close).props("flat color=gray")
+                    with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                        ui.button("Annuler", on_click=formulaire.close).props("flat")
                         ui.button(
                             "Enregistrer", icon="save", on_click=enregistrer
-                        ).props("unelevated color=primary")
+                        ).props("color=primary")
                 formulaire.open()
 
             def confirmer_suppression(remise: dict):
-                with ui.dialog() as confirmation, ui.card().classes("w-full max-w-md p-5 rounded-xl"):
-                    with ui.row().classes("items-center gap-2 text-red-600 mb-2"):
-                        ui.icon("warning", size="md")
-                        ui.label("Confirmer la suppression").classes("text-lg font-bold")
-                    
+                with ui.dialog() as confirmation, ui.card().classes("w-full max-w-md p-4"):
+                    ui.label("Supprimer cette remise ?").classes("text-lg font-semibold")
                     ui.label(
-                        f"Voulez-vous vraiment supprimer la remise de {_formater_montant(remise['montant_remise'])} ?"
-                    ).classes("text-sm text-gray-700")
+                        _formater_montant(remise["montant_remise"])
+                    ).classes("text-sm text-gray-600")
 
                     def supprimer():
                         try:
@@ -272,15 +227,16 @@ def ajouter_bouton_gestion_remises(
                             confirmation.close()
                             fermer_et_actualiser("Remise supprimée.")
                         except RemiseErreur as exc:
-                            ui.notify(str(exc), type="negative", icon="error")
+                            ui.notify(str(exc), type="negative")
 
                     with ui.row().classes("w-full justify-end gap-2 mt-4"):
-                        ui.button("Annuler", on_click=confirmation.close).props("flat color=gray")
+                        ui.button("Annuler", on_click=confirmation.close).props("flat")
                         ui.button(
                             "Supprimer", icon="delete", on_click=supprimer
-                        ).props("unelevated color=negative")
+                        ).props("color=negative")
                 confirmation.open()
 
+            bouton_ajouter.on_click(lambda: ouvrir_formulaire())
             select_saison.on_value_change(lambda _e: rafraichir_liste())
             rafraichir_liste()
         dialogue.open()
@@ -290,4 +246,4 @@ def ajouter_bouton_gestion_remises(
         libelle,
         icon="sell",
         on_click=ouvrir_gestion,
-    ).props("dense outline color=primary").classes("rounded-lg")
+    ).props("dense outline")
