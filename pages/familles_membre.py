@@ -310,6 +310,7 @@ class ZoneMembreDetail:
                 ).classes("text-sm text-gray-500 italic")
                 return
 
+            # --- 1. IDENTITÉ & COORDONNÉES ---
             with ui.row().classes("w-full items-start justify-between gap-4"):
                 with ui.column().classes("gap-1"):
                     identite = " ".join(
@@ -393,15 +394,13 @@ class ZoneMembreDetail:
                             "italic text-gray-600"
                         )
 
+            # --- 2. ADHÉSION ---
             ui.separator().classes("my-4")
 
             adhesion = (
                 get_adhesion_membre(membre["id"], self.saison_courante_id)
                 if self.saison_courante_id is not None
                 else None
-            )
-            total_remises_membre = get_total_remises_membre(
-                famille["id"], membre["id"], self.saison_courante_id
             )
 
             with ui.row().classes(
@@ -463,18 +462,7 @@ class ZoneMembreDetail:
                     "text-sm text-gray-700 mt-1"
                 )
 
-            with ui.row().classes("w-full items-center justify-between gap-2 mt-2"):
-                ui.label(
-                    f"Remises du membre : {_formater_tarif_fr(total_remises_membre)}"
-                ).classes("text-sm text-green-800 font-semibold")
-
-                ajouter_bouton_gestion_remises(
-                    famille["id"],
-                    self.saison_courante_id,
-                    membre_id=membre["id"],
-                    on_change=lambda: self.on_finances_change(membre),
-                )
-
+            # --- 3. INSCRIPTIONS AUX ACTIVITÉS ---
             ui.separator().classes("my-4")
 
             inscriptions = (
@@ -566,20 +554,51 @@ class ZoneMembreDetail:
                                         ),
                                     ).props("flat round dense").tooltip("Désinscrire")
 
-                tarif_adh = (
-                    Decimal(str(adhesion["tarif_applique"]))
-                    if adhesion is not None
-                    else Decimal("0.00")
-                )
-                total_membre = tarif_adh + total_activites
+            # --- 4. REMISES DU MEMBRE & SYNTHÈSE FINANCIÈRE ---
+            total_remises_membre = get_total_remises_membre(
+                famille["id"], membre["id"], self.saison_courante_id
+            )
+            tarif_adh = (
+                Decimal(str(adhesion["tarif_applique"]))
+                if adhesion is not None
+                else Decimal("0.00")
+            )
+            total_brut_membre = tarif_adh + total_activites
+            total_net_membre = total_brut_membre - Decimal(str(total_remises_membre))
 
-                with ui.row().classes(
-                    "w-full items-center justify-between p-2 mt-2 bg-blue-50 border border-blue-200 rounded text-sm font-medium"
-                ):
+            with ui.column().classes(
+                "w-full gap-1.5 p-3 mt-3 bg-blue-50 border border-blue-200 rounded-lg"
+            ):
+                with ui.row().classes("w-full items-center justify-between"):
+                    ui.label("Cotisations du membre").classes(
+                        "text-sm font-semibold text-blue-900"
+                    )
+                    ui.label(_formater_tarif_fr(total_brut_membre)).classes(
+                        "text-base font-bold text-blue-900"
+                    )
+
+                ui.label(
+                    f"Adhésion : {_formater_tarif_fr(tarif_adh)}  +  Activités : {_formater_tarif_fr(total_activites)}"
+                ).classes("text-xs text-blue-800")
+
+                ui.separator().classes("my-1")
+
+                with ui.row().classes("w-full items-center justify-between gap-2"):
                     ui.label(
-                        f"Total cotisations du membre : {_formater_tarif_fr(total_membre)}"
-                    ).classes("text-blue-900 font-semibold")
-                    ui.label(
-                        f"Adhésion : {_formater_tarif_fr(tarif_adh)}  +  Activités : {_formater_tarif_fr(total_activites)}"
-                    ).classes("text-xs text-blue-800")
-                    
+                        f"Remises du membre : {_formater_tarif_fr(total_remises_membre)}"
+                    ).classes("text-xs text-green-800 font-semibold")
+
+                    ajouter_bouton_gestion_remises(
+                        famille["id"],
+                        self.saison_courante_id,
+                        membre_id=membre["id"],
+                        on_change=lambda: self.on_finances_change(membre),
+                    )
+
+                with ui.row().classes("w-full items-center justify-between pt-1"):
+                    ui.label("Net estimé membre (après remises)").classes(
+                        "text-xs font-semibold text-gray-700"
+                    )
+                    ui.label(_formater_tarif_fr(total_net_membre)).classes(
+                        "text-sm font-bold text-gray-900"
+                    )
