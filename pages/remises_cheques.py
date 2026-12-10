@@ -1,0 +1,530 @@
+from datetime import date
+from decimal import Decimal
+from nicegui import ui
+from services.remises_cheques_service import (
+    RemiseChequesErreur,
+    creer_remise_cheques,
+    lister_cheques_disponibles,
+    lister_cheques_remise,
+    lister_remises_cheques,
+    marquer_remise_deposee,
+    retirer_cheque_de_remise,
+    supprimer_remise_cheques,
+)
+from services.saisons_service import lister_saisons
+from utils.dates_fr import formater_date_fr, parser_date_fr
+
+MOIS_FR = {
+    "01": "Janvier",
+    "02": "Février",
+    "03": "Mars",
+    "04": "Avril",
+    "05": "Mai",
+    "06": "Juin",
+    "07": "Juillet",
+    "08": "Août",
+    "09": "Septembre",
+    "10": "Octobre",
+    "11": "Novembre",
+    "12": "Décembre",
+}
+
+
+def _formater_eur(montant: Decimal | float | int | None) -> str:
+    if montant is None:
+        return "0,00 €"
+    val = Decimal(str(montant)).quantize(Decimal("0.01"))
+    return f"{str(val).replace('.', ',')} €"
+
+
+def _formater_mois_label(mois_cle: str) -> str:
+    if not mois_cle or "-" not in mois_cle:
+        return mois_cle or "Date non définie"
+    annee, mois = mois_cle.split("-", 1)
+    return f"{MOIS_FR.get(mois, mois)} {annee}"
+
+
+def _nom_famille(ligne: dict) -> str:
+    prenom = (ligne.get("famille_prenom") or "").strip()
+    nom = (ligne.get("famille_nom") or "").strip()
+    return f"{prenom} {nom}".strip() or f"Famille #{ligne.get('id_famille')}"
+
+
+def _champ_date_fr(label: str, value: str = "") -> ui.date_input:
+    champ = ui.date_input(label, value=value)
+    champ.picker.props('mask="DD/MM/YYYY" first-day-of-week="1"')
+    return champ
+
+
+def contenu_remises_cheques() -> None:
+    saisons = lister_saisons()
+    options_saisons = {s["id"]: f"{s['code']} — {s['nom']}" for s in saisons}
+    saison_active = next((s for s in saisons if s["est_active"]), None)
+    saison_defaut = (
+        saison_active["id"] if saison_active else (saisons[0]["id"] if saisons else None)
+    )
+
+    with ui.row().classes("w-full items-center justify-between mb-4"):
+        ui.label("Remises de chèques").classes("text-2xl font-bold")
+        with ui.row().classes("items-center gap-3"):
+            select_saison = ui.select(
+                options=options_saisons,
+                value=saison_defaut,
+                label="Saison",
+            ).classes("w-64")
+            ui.button(
+                "Retour au tableau de bord",
+                icon="arrow_back",
+                on_click=lambda: ui.navigate.to("/"),
+            ).props("flat")
+
+    if saison_defaut is None and not options_saisons:
+        ui.label("Aucune saison configurée.").classes("text-gray-500 italic")
+        return
+
+    with ui.tabs().classes("w-full max-w-5xl") as onglets:
+        tab_preparer = ui.tab("Préparer une remise", icon="playlist_add_check")
+        tab_bordereaux = ui.tab("Bordereaux / Dépôts", icon="account_balance")
+
+    with ui.tab_panels(onglets, value=tab_preparer).classes("w-full max-w-5xl mt-4"):
+        # --- ONGLET 1 : PRÉPARER UNE REMISE ---
+        with ui.tab_panel(tab_preparer):
+            cheques_coches: set[int] = set()
+            cheques_courants: list[dict] = []
+
+            with ui.row().classes(
+                "w-full items-end justify-between gap-3 mb-3 flex-wrap"
+            ):
+                select_mois = ui.select(
+                    options={"tous": "Tous les mois"},
+                    value="tous",
+                    label="Mois d'encaissement",
+                ).classes("w-52")
+
+                with ui.row().classes("items-center gap-2"):
+                    ui.button(
+                        "Tout cocher",
+                        icon="check_box",
+                        on_click=lambda: _cocher_tout(True),
+                    ).props("flat dense")
+                    ui.button(
+                        "Tout décocher",
+                        icon="check_box_outline_blank",
+                        on_click=lambda: _cocher_tout(False),
+                    ).props("flat dense")
+
+            conteneur_selection = ui.row().classes(
+                "w-full items-center justify-between gap-3 p-3 mb-3 bg-blue-50 border border-blue-200 rounded-lg flex-wrap"
+            )
+            conteneur_cheques = ui.column().classes("w-full gap-2")
+
+            def _synchroniser_mois() -> None:
+                prev = select_mois.value
+                tous = lister_cheques_disponibles(select_saison.value, mois_yyyymm="tous")
+                cles: list[str] = []
+                for c in tous:
+                    mc = c.get("mois_cle")
+                    if mc and mc not in cles:
+                        cles.append(mc)
+                opts = {"tous": "Tous les mois"}
+                for mc in cles:
+                    opts[mc] = _formater_mois_label(mc)
+                select_mois.options = opts
+                select_mois.value = prev if prev in opts else "tous"
+                select_mois.update()
+
+            def _maj_resume_selection() -> None:
+                conteneur_selection.clear()
+                selectionnes = [
+                    c for c in cheques_courants if int(c["id"]) in cheques_coches
+                ]
+                total_sel = sum(
+                    (Decimal(str(c["montant"])) for c in selectionnes),
+                    Decimal("0.00"),
+                ).quantize(Decimal("0.01"))
+
+                with conteneur_selection:
+                    with ui.column().classes("gap-0.5"):
+                        ui.label(
+                            f"Sélection : {len(selectionnes)} chèque(s)  •  Total : {_formater_eur(total_sel)}"
+                        ).classes("text-sm font-bold text-blue-900")
+                        ui.label(
+                            "Cochez les chèques à regrouper dans le bordereau de remise."
+                        ).classes("text-xs text-blue-800")
+
+                    ui.button(
+                        "Créer la remise",
+                        icon="post_add",
+                        on_click=lambda: _ouvrir_dialogue_creation_remise(
+                            selectionnes, total_sel
+                        ),
+                    ).props("dense").set_enabled(len(selectionnes) > 0)
+
+            def _cocher_tout(etat: bool) -> None:
+                cheques_coches.clear()
+                if etat:
+                    for c in cheques_courants:
+                        cheques_coches.add(int(c["id"]))
+                rafraichir_cheques()
+
+            def _basculer_coche(cheque_id: int, coche: bool) -> None:
+                if coche:
+                    cheques_coches.add(cheque_id)
+                else:
+                    cheques_coches.discard(cheque_id)
+                _maj_resume_selection()
+
+            def _ouvrir_dialogue_creation_remise(
+                selectionnes: list[dict], total_sel: Decimal
+            ) -> None:
+                if not selectionnes or select_saison.value is None:
+                    return
+
+                with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+                    ui.label("Nouvelle remise de chèques").classes(
+                        "text-lg font-semibold mb-1"
+                    )
+                    ui.label(
+                        f"{len(selectionnes)} chèque(s) pour un montant de {_formater_eur(total_sel)}"
+                    ).classes("text-sm text-gray-700 mb-3")
+
+                    c_date = _champ_date_fr(
+                        "Date de remise *", value=formater_date_fr(date.today())
+                    ).classes("w-full")
+                    c_libelle = ui.input(
+                        "Libellé / N° bordereau",
+                        placeholder="Ex. Remise chèques Décembre 2026",
+                    ).classes("w-full mt-2")
+                    c_notes = ui.input(
+                        "Notes (optionnel)",
+                    ).classes("w-full mt-2")
+
+                    def _valider() -> None:
+                        try:
+                            d_rem = parser_date_fr((c_date.value or "").strip())
+                        except ValueError as exc:
+                            ui.notify(str(exc), type="warning")
+                            return
+
+                        try:
+                            creer_remise_cheques(
+                                saison_id=int(select_saison.value),
+                                reglement_ids=[int(c["id"]) for c in selectionnes],
+                                date_remise=d_rem,
+                                libelle=c_libelle.value,
+                                notes=c_notes.value,
+                            )
+                            cheques_coches.clear()
+                            dlg.close()
+                            ui.notify("Remise de chèques créée", type="positive")
+                            rafraichir_tout()
+                        except RemiseChequesErreur as exc:
+                            ui.notify(str(exc), type="warning")
+                        except Exception as exc:
+                            ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+                    with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                        ui.button("Annuler", on_click=dlg.close).props("flat")
+                        ui.button("Créer la remise", on_click=_valider)
+
+                dlg.open()
+
+            def rafraichir_cheques() -> None:
+                nonlocal cheques_courants
+                conteneur_cheques.clear()
+                cheques_courants = lister_cheques_disponibles(
+                    select_saison.value, mois_yyyymm=select_mois.value
+                )
+                ids_dispos = {int(c["id"]) for c in cheques_courants}
+                cheques_coches.intersection_update(ids_dispos)
+
+                _maj_resume_selection()
+
+                with conteneur_cheques:
+                    if not cheques_courants:
+                        ui.label(
+                            "Aucun chèque en attente de remise pour cette sélection."
+                        ).classes("text-sm text-gray-500 italic p-2")
+                        return
+
+                    for c in cheques_courants:
+                        cid = int(c["id"])
+                        est_coche = cid in cheques_coches
+                        date_enc_str = formater_date_fr(c.get("date_encaissement"))
+                        date_reg_str = formater_date_fr(c.get("date_reglement"))
+
+                        with ui.card().classes(
+                            "w-full p-2.5 bg-white border border-gray-200"
+                        ):
+                            with ui.row().classes(
+                                "w-full items-center justify-between gap-2 no-wrap"
+                            ):
+                                with ui.row().classes("items-center gap-3 min-w-0"):
+                                    ui.checkbox(
+                                        value=est_coche,
+                                        on_change=lambda e, item_id=cid: _basculer_coche(
+                                            item_id, bool(e.value)
+                                        ),
+                                    )
+                                    with ui.column().classes("gap-0.5 min-w-0"):
+                                        with ui.row().classes("items-center gap-2 flex-wrap"):
+                                            ui.label(date_enc_str).classes(
+                                                "text-sm font-bold text-blue-900"
+                                            )
+                                            ui.label(_nom_famille(c)).classes(
+                                                "text-sm font-semibold text-gray-900"
+                                            )
+                                            ui.label(_formater_eur(c["montant"])).classes(
+                                                "text-sm font-bold text-gray-900"
+                                            )
+                                            if c.get("reference"):
+                                                ui.badge(
+                                                    f"Chèque n° {c['reference']}",
+                                                    color="blue-grey",
+                                                )
+
+                                        infos = [f"Reçu le {date_reg_str}"]
+                                        if c.get("notes"):
+                                            infos.append(f"Notes : {c['notes']}")
+                                        ui.label("  •  ".join(infos)).classes(
+                                            "text-xs text-gray-600 truncate"
+                                        )
+
+        # --- ONGLET 2 : BORDEREAUX / DÉPÔTS ---
+        with ui.tab_panel(tab_bordereaux):
+            conteneur_bordereaux = ui.column().classes("w-full gap-3")
+
+            def _ouvrir_detail_remise(remise: dict) -> None:
+                cheques_lies = lister_cheques_remise(int(remise["id"]))
+                est_deposee = remise.get("statut") == "deposee"
+                titre_bord = remise.get("libelle") or f"Remise #{remise['id']}"
+
+                with ui.dialog() as dlg_det, ui.card().classes(
+                    "w-full max-w-2xl p-4"
+                ):
+                    ui.label(f"{titre_bord} — Détail des chèques").classes(
+                        "text-lg font-semibold mb-1"
+                    )
+                    ui.label(
+                        f"Date de remise : {formater_date_fr(remise.get('date_remise'))}  •  "
+                        f"{remise.get('nb_cheques', 0)} chèque(s)  •  "
+                        f"Total : {_formater_eur(remise.get('montant_total'))}"
+                    ).classes("text-xs text-gray-600 mb-3")
+
+                    with ui.column().classes(
+                        "w-full gap-2 max-h-[55vh] overflow-y-auto"
+                    ):
+                        for ch in cheques_lies:
+                            with ui.card().classes(
+                                "w-full p-2 bg-gray-50 border border-gray-200"
+                            ):
+                                with ui.row().classes(
+                                    "w-full items-center justify-between gap-2"
+                                ):
+                                    with ui.column().classes("gap-0"):
+                                        ui.label(
+                                            f"{_nom_famille(ch)} — {_formater_eur(ch['montant'])}"
+                                        ).classes("text-sm font-semibold")
+                                        d_enc = formater_date_fr(
+                                            ch.get("date_encaissement")
+                                        )
+                                        ref_txt = (
+                                            f"  •  N° {ch['reference']}"
+                                            if ch.get("reference")
+                                            else ""
+                                        )
+                                        ui.label(
+                                            f"Encaissement : {d_enc}{ref_txt}"
+                                        ).classes("text-xs text-gray-600")
+
+                                    if not est_deposee:
+                                        ui.button(
+                                            icon="remove_circle_outline",
+                                            color="negative",
+                                            on_click=lambda _e, rid=int(ch["id"]): (
+                                                retirer_cheque_de_remise(
+                                                    int(remise["id"]), rid
+                                                ),
+                                                dlg_det.close(),
+                                                ui.notify(
+                                                    "Chèque retiré de la remise",
+                                                    type="positive",
+                                                ),
+                                                rafraichir_tout(),
+                                            ),
+                                        ).props("flat round dense").tooltip(
+                                            "Retirer de cette remise"
+                                        )
+
+                    with ui.row().classes("w-full justify-end mt-4"):
+                        ui.button("Fermer", on_click=dlg_det.close).props("flat")
+
+                dlg_det.open()
+
+            def _ouvrir_dialogue_depot(remise: dict) -> None:
+                titre_bord = remise.get("libelle") or f"Remise #{remise['id']}"
+                with ui.dialog() as dlg_dep, ui.card().classes("w-full max-w-sm p-4"):
+                    ui.label("Valider le dépôt en banque").classes(
+                        "text-lg font-semibold mb-1"
+                    )
+                    ui.label(
+                        f"{titre_bord} ({remise.get('nb_cheques', 0)} chèque(s), "
+                        f"{_formater_eur(remise.get('montant_total'))})"
+                    ).classes("text-sm text-gray-700 mb-3")
+                    ui.label(
+                        "Tous les chèques de cette remise seront marqués comme encaissés."
+                    ).classes("text-xs text-green-800 mb-2")
+
+                    c_date_depot = _champ_date_fr(
+                        "Date de dépôt *", value=formater_date_fr(date.today())
+                    ).classes("w-full")
+
+                    def _confirmer_depot() -> None:
+                        try:
+                            d_dep = parser_date_fr((c_date_depot.value or "").strip())
+                        except ValueError as exc:
+                            ui.notify(str(exc), type="warning")
+                            return
+
+                        try:
+                            marquer_remise_deposee(int(remise["id"]), d_dep)
+                            dlg_dep.close()
+                            ui.notify(
+                                "Remise marquée comme déposée et chèques encaissés",
+                                type="positive",
+                            )
+                            rafraichir_tout()
+                        except RemiseChequesErreur as exc:
+                            ui.notify(str(exc), type="warning")
+                        except Exception as exc:
+                            ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+                    with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                        ui.button("Annuler", on_click=dlg_dep.close).props("flat")
+                        ui.button(
+                            "Marquer déposée",
+                            color="positive",
+                            on_click=_confirmer_depot,
+                        )
+
+                dlg_dep.open()
+
+            def _confirmer_suppression_remise(remise: dict) -> None:
+                titre_bord = remise.get("libelle") or f"Remise #{remise['id']}"
+                with ui.dialog() as dlg_sup, ui.card().classes("w-full max-w-sm p-4"):
+                    ui.label("Supprimer le bordereau").classes(
+                        "text-lg font-semibold mb-2"
+                    )
+                    ui.label(
+                        f"Supprimer « {titre_bord} » ? Les chèques redeviendront disponibles."
+                    ).classes("text-sm text-gray-700")
+
+                    def _supprimer() -> None:
+                        try:
+                            supprimer_remise_cheques(int(remise["id"]))
+                            dlg_sup.close()
+                            ui.notify("Bordereau supprimé", type="positive")
+                            rafraichir_tout()
+                        except RemiseChequesErreur as exc:
+                            dlg_sup.close()
+                            ui.notify(str(exc), type="warning")
+                        except Exception as exc:
+                            dlg_sup.close()
+                            ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+                    with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                        ui.button("Annuler", on_click=dlg_sup.close).props("flat")
+                        ui.button("Supprimer", color="negative", on_click=_supprimer)
+
+                dlg_sup.open()
+
+            def rafraichir_bordereaux() -> None:
+                conteneur_bordereaux.clear()
+                remises = lister_remises_cheques(select_saison.value)
+
+                with conteneur_bordereaux:
+                    if not remises:
+                        ui.label(
+                            "Aucune remise de chèques enregistrée pour cette saison."
+                        ).classes("text-sm text-gray-500 italic p-2")
+                        return
+
+                    for rem in remises:
+                        est_deposee = rem.get("statut") == "deposee"
+                        titre_bord = rem.get("libelle") or f"Remise #{rem['id']}"
+                        d_rem = formater_date_fr(rem.get("date_remise"))
+                        d_dep = (
+                            formater_date_fr(rem.get("date_depot"))
+                            if rem.get("date_depot")
+                            else None
+                        )
+
+                        with ui.card().classes(
+                            "w-full p-3 bg-white border border-gray-200"
+                        ):
+                            with ui.row().classes(
+                                "w-full items-center justify-between gap-2 flex-wrap"
+                            ):
+                                with ui.column().classes("gap-0.5"):
+                                    with ui.row().classes("items-center gap-2 flex-wrap"):
+                                        ui.label(titre_bord).classes(
+                                            "text-base font-bold text-gray-900"
+                                        )
+                                        ui.badge(
+                                            "Déposée" if est_deposee else "En préparation",
+                                            color="green" if est_deposee else "amber",
+                                        )
+                                        ui.label(
+                                            _formater_eur(rem.get("montant_total"))
+                                        ).classes("text-base font-bold text-blue-900")
+                                        ui.label(
+                                            f"({rem.get('nb_cheques', 0)} chèque(s))"
+                                        ).classes("text-sm text-gray-600")
+
+                                    infos = [f"Remise du {d_rem}"]
+                                    if d_dep:
+                                        infos.append(f"Déposée le {d_dep}")
+                                    if rem.get("notes"):
+                                        infos.append(f"Notes : {rem['notes']}")
+                                    ui.label("  •  ".join(infos)).classes(
+                                        "text-xs text-gray-600"
+                                    )
+
+                                with ui.row().classes("items-center gap-2"):
+                                    ui.button(
+                                        "Détail",
+                                        icon="visibility",
+                                        on_click=lambda _e, item=rem: _ouvrir_detail_remise(
+                                            item
+                                        ),
+                                    ).props("dense flat")
+
+                                    if not est_deposee:
+                                        ui.button(
+                                            "Déposer en banque",
+                                            icon="account_balance",
+                                            color="positive",
+                                            on_click=lambda _e, item=rem: _ouvrir_dialogue_depot(
+                                                item
+                                            ),
+                                        ).props("dense outline")
+
+                                        ui.button(
+                                            icon="delete",
+                                            color="negative",
+                                            on_click=lambda _e, item=rem: _confirmer_suppression_remise(
+                                                item
+                                            ),
+                                        ).props("flat round dense").tooltip(
+                                            "Supprimer le bordereau"
+                                        )
+
+    def rafraichir_tout() -> None:
+        _synchroniser_mois()
+        rafraichir_cheques()
+        rafraichir_bordereaux()
+
+    select_saison.on_value_change(lambda _e: rafraichir_tout())
+    select_mois.on_value_change(lambda _e: rafraichir_cheques())
+
+    rafraichir_tout()

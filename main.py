@@ -4,6 +4,8 @@ from pages.accueil import contenu_accueil
 from pages.configuration import contenu_configuration
 from pages.familles import contenu_familles
 from pages.inscriptions import contenu_inscriptions
+from pages.remises_cheques import contenu_remises_cheques
+from pages.soldes_familles import contenu_soldes_familles
 
 app.on_shutdown(close_pool)
 
@@ -26,11 +28,22 @@ def page_inscriptions():
         contenu_inscriptions()
 
 
+@ui.page("/remises_cheques")
+def page_remises_cheques():
+    with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
+        contenu_remises_cheques()
+
+
+@ui.page("/soldes_familles")
+def page_soldes_familles():
+    with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
+        contenu_soldes_familles()
+
+
 @ui.page("/configuration")
 def page_configuration():
     with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
         contenu_configuration()
-
 
 
 ui.run(title="CGDB - Gestion association", language="fr", reload=False)

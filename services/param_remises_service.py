@@ -29,19 +29,32 @@ def creer_param_remise(
     regle: str | None,
     formule: str | None,
     est_active: bool,
-    priorite: int | float | str | None,
+    priorite: int | float | str | None = None,
 ) -> int:
-    donnees = _valider_param_remise(
-        id_saison, nom, regle, formule, est_active, priorite
-    )
-    sql = """
-        INSERT INTO public.param_remises
-            (id_saison, nom, regle, formule, est_active, priorite)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        RETURNING id
-    """
     with get_connexion() as conn:
         with conn.cursor() as cur:
+            priorite_effective = priorite
+            if priorite_effective is None or str(priorite_effective).strip() == "":
+                cur.execute(
+                    """
+                    SELECT COALESCE(MAX(priorite), 0) + 1 AS prochaine_priorite
+                    FROM public.param_remises
+                    WHERE id_saison = %s
+                    """,
+                    (id_saison,),
+                )
+                ligne = cur.fetchone()
+                priorite_effective = int(ligne["prochaine_priorite"]) if ligne else 1
+
+            donnees = _valider_param_remise(
+                id_saison, nom, regle, formule, est_active, priorite_effective
+            )
+            sql = """
+                INSERT INTO public.param_remises
+                    (id_saison, nom, regle, formule, est_active, priorite)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id
+            """
             cur.execute(sql, donnees)
             nouvel_id = cur.fetchone()["id"]
         conn.commit()
@@ -76,6 +89,56 @@ def modifier_param_remise(
             cur.execute(sql, (*donnees, param_remise_id))
             if cur.rowcount == 0:
                 raise ParamRemiseErreur("Paramètre de remise introuvable.")
+        conn.commit()
+
+
+def deplacer_param_remise(param_remise_id: int, direction: str) -> None:
+    if direction not in ("haut", "bas"):
+        raise ParamRemiseErreur("Direction de déplacement invalide.")
+
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, id_saison
+                FROM public.param_remises
+                WHERE id = %s
+                """,
+                (param_remise_id,),
+            )
+            cible_row = cur.fetchone()
+            if cible_row is None:
+                raise ParamRemiseErreur("Paramètre de remise introuvable.")
+
+            saison_id = int(cible_row["id_saison"])
+            cur.execute(
+                """
+                SELECT id
+                FROM public.param_remises
+                WHERE id_saison = %s
+                ORDER BY priorite ASC NULLS LAST, id ASC
+                """,
+                (saison_id,),
+            )
+            ids = [int(row["id"]) for row in cur.fetchall()]
+
+            idx = ids.index(param_remise_id)
+            voisin = idx - 1 if direction == "haut" else idx + 1
+            if voisin < 0 or voisin >= len(ids):
+                return
+
+            ids[idx], ids[voisin] = ids[voisin], ids[idx]
+
+            for rang, pid in enumerate(ids, start=1):
+                cur.execute(
+                    """
+                    UPDATE public.param_remises
+                    SET priorite = %s,
+                        date_modification = NOW()
+                    WHERE id = %s
+                    """,
+                    (rang, pid),
+                )
         conn.commit()
 
 

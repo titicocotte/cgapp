@@ -8,6 +8,22 @@ from services.activites_service import (
     modifier_activite,
     supprimer_activite,
 )
+from services.param_remises_service import (
+    ParamRemiseErreur,
+    creer_param_remise,
+    deplacer_param_remise,
+    lister_param_remises,
+    modifier_param_remise,
+    supprimer_param_remise,
+)
+from services.reglements_service import (
+    ReglementErreur,
+    creer_mode_reglement,
+    deplacer_mode_reglement,
+    lister_modes_reglement,
+    modifier_mode_reglement,
+    supprimer_mode_reglement,
+)
 from services.saisons_service import (
     SaisonErreur,
     activer_saison,
@@ -15,13 +31,6 @@ from services.saisons_service import (
     lister_saisons,
     modifier_saison,
     supprimer_saison,
-)
-from services.param_remises_service import (
-    ParamRemiseErreur,
-    creer_param_remise,
-    lister_param_remises,
-    modifier_param_remise,
-    supprimer_param_remise,
 )
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
@@ -256,6 +265,7 @@ def _bloc_saisons():
                             if s["est_active"]:
                                 ui.badge("Active", color="green")
                             else:
+
                                 def _activer(sid=s["id"]):
                                     activer_saison(sid)
                                     ui.notify("Saison activée", type="positive")
@@ -505,27 +515,25 @@ def _bloc_remises():
             return
 
         est_modification = parametre is not None
-        titre = "Modifier la règle de remise" if est_modification else "Nouvelle règle de remise"
+        titre = (
+            "Modifier la règle de remise"
+            if est_modification
+            else "Nouvelle règle de remise"
+        )
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-2xl p-4"):
             ui.label(titre).classes("text-lg font-semibold mb-2")
             nom_input = ui.input(
-                "Nom", value=parametre["nom"] or "" if parametre else ""
+                "Nom *", value=parametre["nom"] or "" if parametre else ""
             ).classes("w-full")
             regle_input = ui.textarea(
                 "Règle", value=parametre["regle"] or "" if parametre else ""
-            ).classes("w-full")
+            ).props("rows=2").classes("w-full mt-2")
             formule_input = ui.textarea(
                 "Formule", value=parametre["formule"] or "" if parametre else ""
-            ).classes("w-full mt-2")
-            priorite_input = ui.number(
-                "Priorité (facultative)",
-                value=parametre["priorite"] if parametre else None,
-                step=1,
-                precision=0,
-            ).classes("w-full mt-2")
+            ).props("rows=2").classes("w-full mt-2")
             actif_input = ui.checkbox(
                 "Règle active",
-                value=bool(parametre["est_active"]) if parametre else False,
+                value=bool(parametre["est_active"]) if parametre else True,
             ).classes("mt-2")
 
             def _enregistrer():
@@ -538,7 +546,7 @@ def _bloc_remises():
                             regle_input.value,
                             formule_input.value,
                             actif_input.value,
-                            priorite_input.value,
+                            parametre.get("priorite"),
                         )
                         message = "Paramètre de remise mis à jour"
                     else:
@@ -548,7 +556,7 @@ def _bloc_remises():
                             regle_input.value,
                             formule_input.value,
                             actif_input.value,
-                            priorite_input.value,
+                            None,
                         )
                         message = "Paramètre de remise ajouté"
                     dlg.close()
@@ -568,9 +576,9 @@ def _bloc_remises():
     def ouvrir_dialogue_suppression(parametre: dict):
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
             ui.label("Confirmer la suppression").classes("text-lg font-semibold mb-2")
-            ui.label(f"Supprimer le paramètre de remise « {parametre['nom']} » ?").classes(
-                "text-sm text-gray-700"
-            )
+            ui.label(
+                f"Supprimer le paramètre de remise « {parametre['nom']} » ?"
+            ).classes("text-sm text-gray-700")
 
             def _confirmer():
                 try:
@@ -591,6 +599,15 @@ def _bloc_remises():
 
         dlg.open()
 
+    def _deplacer(param_remise_id: int, direction: str):
+        try:
+            deplacer_param_remise(param_remise_id, direction)
+            rafraichir_liste()
+        except ParamRemiseErreur as exc:
+            ui.notify(str(exc), type="warning")
+        except Exception as exc:
+            ui.notify(f"Erreur base de données : {exc}", type="negative")
+
     def rafraichir_liste():
         conteneur_param_remises.clear()
         parametres = lister_param_remises(select_saison.value)
@@ -599,13 +616,39 @@ def _bloc_remises():
                 ui.label("Aucun paramètre de remise enregistré.").classes("text-gray-500")
                 return
 
-            for parametre in parametres:
+            total_params = len(parametres)
+            for idx, parametre in enumerate(parametres):
+                pid = int(parametre["id"])
+                est_premier = idx == 0
+                est_dernier = idx == total_params - 1
+
                 with ui.card().classes("w-full p-3"):
-                    with ui.row().classes("w-full items-center justify-between"):
-                        ui.label(parametre["nom"] or "Sans nom").classes(
-                            "text-base font-semibold"
-                        )
-                        with ui.row().classes("items-center gap-2"):
+                    with ui.row().classes("w-full items-start justify-between gap-2"):
+                        with ui.row().classes("items-center gap-3 min-w-0"):
+                            with ui.column().classes("gap-0 shrink-0"):
+                                btn_haut = ui.button(
+                                    icon="arrow_upward",
+                                    on_click=lambda _e, item_id=pid: _deplacer(
+                                        item_id, "haut"
+                                    ),
+                                ).props("flat round dense").tooltip("Monter")
+                                if est_premier:
+                                    btn_haut.disable()
+
+                                btn_bas = ui.button(
+                                    icon="arrow_downward",
+                                    on_click=lambda _e, item_id=pid: _deplacer(
+                                        item_id, "bas"
+                                    ),
+                                ).props("flat round dense").tooltip("Descendre")
+                                if est_dernier:
+                                    btn_bas.disable()
+
+                            ui.label(parametre["nom"] or "Sans nom").classes(
+                                "text-base font-semibold truncate"
+                            )
+
+                        with ui.row().classes("items-center gap-2 shrink-0"):
                             ui.badge(
                                 "Active" if parametre["est_active"] else "Inactive",
                                 color="green" if parametre["est_active"] else "grey",
@@ -624,22 +667,186 @@ def _bloc_remises():
                                 ),
                             ).props("flat round dense").tooltip("Supprimer")
 
-                    priorite = parametre["priorite"]
-                    ui.label(
-                        f"Priorité : {priorite}" if priorite is not None else "Sans priorité"
-                    ).classes("text-sm text-gray-600")
-                    if parametre["regle"]:
-                        ui.label("Règle").classes("text-sm font-medium mt-2")
-                        ui.label(parametre["regle"]).classes(
-                            "text-sm whitespace-pre-wrap"
-                        )
-                    if parametre["formule"]:
-                        ui.label("Formule").classes("text-sm font-medium mt-2")
-                        ui.label(parametre["formule"]).classes(
-                            "text-sm whitespace-pre-wrap"
-                        )
+                    if parametre["regle"] or parametre["formule"]:
+                        ui.separator().classes("my-2")
+                        with ui.grid().classes("w-full grid-cols-1 md:grid-cols-2 gap-3"):
+                            if parametre["regle"]:
+                                with ui.column().classes(
+                                    "gap-0.5 p-2 bg-gray-50 rounded border border-gray-100"
+                                ):
+                                    ui.label("Règle").classes(
+                                        "text-xs font-semibold uppercase text-gray-500"
+                                    )
+                                    ui.label(parametre["regle"]).classes(
+                                        "text-sm font-mono whitespace-pre-wrap break-words"
+                                    )
+                            if parametre["formule"]:
+                                with ui.column().classes(
+                                    "gap-0.5 p-2 bg-gray-50 rounded border border-gray-100"
+                                ):
+                                    ui.label("Formule").classes(
+                                        "text-xs font-semibold uppercase text-gray-500"
+                                    )
+                                    ui.label(parametre["formule"]).classes(
+                                        "text-sm font-mono whitespace-pre-wrap break-words"
+                                    )
 
     select_saison.on_value_change(lambda _e: rafraichir_liste())
+    rafraichir_liste()
+
+
+def _bloc_modes_reglement():
+    def ouvrir_dialogue_mode(mode: dict | None = None):
+        est_modification = mode is not None
+        titre = (
+            f"Modifier — {mode['libelle']}"
+            if est_modification
+            else "Nouveau mode de règlement"
+        )
+
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label(titre).classes("text-lg font-semibold mb-2")
+
+            m_libelle = ui.input(
+                "Libellé *",
+                value=mode["libelle"] if mode else "",
+            ).classes("w-full")
+
+            m_actif = ui.checkbox(
+                "Mode actif",
+                value=bool(mode["actif"]) if mode else True,
+            ).classes("mt-2")
+
+            def _enregistrer():
+                try:
+                    if est_modification:
+                        modifier_mode_reglement(
+                            mode_id=mode["id"],
+                            libelle=m_libelle.value or "",
+                            actif=bool(m_actif.value),
+                        )
+                        message = "Mode de règlement mis à jour"
+                    else:
+                        creer_mode_reglement(
+                            libelle=m_libelle.value or "",
+                            actif=bool(m_actif.value),
+                        )
+                        message = "Mode de règlement ajouté"
+                    dlg.close()
+                    ui.notify(message, type="positive")
+                    rafraichir_liste()
+                except ReglementErreur as exc:
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button(
+                    "Enregistrer" if est_modification else "Ajouter",
+                    on_click=_enregistrer,
+                )
+
+        dlg.open()
+
+    def ouvrir_dialogue_suppression(mode: dict):
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label("Confirmer la suppression").classes("text-lg font-semibold mb-2")
+            ui.label(
+                f"Supprimer le mode de règlement « {mode['libelle']} » ?"
+            ).classes("text-sm text-gray-700")
+
+            def _confirmer():
+                try:
+                    supprimer_mode_reglement(mode["id"])
+                    dlg.close()
+                    ui.notify("Mode de règlement supprimé", type="positive")
+                    rafraichir_liste()
+                except ReglementErreur as exc:
+                    dlg.close()
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    dlg.close()
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Supprimer", color="negative", on_click=_confirmer)
+
+        dlg.open()
+
+    def _deplacer(mode_id: int, direction: str):
+        try:
+            deplacer_mode_reglement(mode_id, direction)
+            rafraichir_liste()
+        except ReglementErreur as exc:
+            ui.notify(str(exc), type="warning")
+        except Exception as exc:
+            ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+    with ui.row().classes("w-full max-w-4xl items-center justify-between mb-4"):
+        ui.label("Modes de règlements").classes("text-lg font-semibold")
+        ui.button(
+            "Nouveau mode",
+            icon="add",
+            on_click=lambda: ouvrir_dialogue_mode(None),
+        )
+
+    conteneur_modes = ui.column().classes("w-full max-w-4xl gap-2")
+
+    def rafraichir_liste():
+        conteneur_modes.clear()
+        modes = lister_modes_reglement(actifs_uniquement=False)
+        with conteneur_modes:
+            if not modes:
+                ui.label("Aucun mode de règlement enregistré.").classes("text-gray-500")
+                return
+
+            total_modes = len(modes)
+            for idx, m in enumerate(modes):
+                mid = int(m["id"])
+                est_premier = idx == 0
+                est_dernier = idx == total_modes - 1
+
+                with ui.card().classes("w-full p-3"):
+                    with ui.row().classes("w-full items-center justify-between"):
+                        with ui.row().classes("items-center gap-3"):
+                            with ui.column().classes("gap-0"):
+                                btn_haut = ui.button(
+                                    icon="arrow_upward",
+                                    on_click=lambda _e, item_id=mid: _deplacer(
+                                        item_id, "haut"
+                                    ),
+                                ).props("flat round dense").tooltip("Monter")
+                                if est_premier:
+                                    btn_haut.disable()
+
+                                btn_bas = ui.button(
+                                    icon="arrow_downward",
+                                    on_click=lambda _e, item_id=mid: _deplacer(
+                                        item_id, "bas"
+                                    ),
+                                ).props("flat round dense").tooltip("Descendre")
+                                if est_dernier:
+                                    btn_bas.disable()
+
+                            ui.label(m["libelle"]).classes("text-base font-semibold")
+
+                        with ui.row().classes("items-center gap-2"):
+                            ui.badge(
+                                "Actif" if m["actif"] else "Inactif",
+                                color="green" if m["actif"] else "grey",
+                            )
+                            ui.button(
+                                icon="edit",
+                                on_click=lambda _e, item=m: ouvrir_dialogue_mode(item),
+                            ).props("flat round dense").tooltip("Modifier")
+                            ui.button(
+                                icon="delete",
+                                color="negative",
+                                on_click=lambda _e, item=m: ouvrir_dialogue_suppression(item),
+                            ).props("flat round dense").tooltip("Supprimer")
+
     rafraichir_liste()
 
 
@@ -656,6 +863,7 @@ def contenu_configuration():
         tab_saisons = ui.tab("Saisons", icon="calendar_month")
         tab_activites = ui.tab("Activités", icon="sports_gymnastics")
         tab_remises = ui.tab("Remises", icon="percent")
+        tab_modes_reglement = ui.tab("Modes de règlements", icon="payments")
         tab_autres = ui.tab("Autres", icon="tune")
 
     with ui.tab_panels(onglets, value=tab_saisons).classes("w-full max-w-4xl mt-4"):
@@ -667,6 +875,9 @@ def contenu_configuration():
 
         with ui.tab_panel(tab_remises):
             _bloc_remises()
+
+        with ui.tab_panel(tab_modes_reglement):
+            _bloc_modes_reglement()
 
         with ui.tab_panel(tab_autres):
             ui.label("Autres paramètres de l'association à venir.").classes(

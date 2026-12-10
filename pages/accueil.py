@@ -50,3 +50,25 @@ def contenu_accueil():
                 icon="assignment",
                 on_click=lambda: ui.navigate.to("/inscriptions"),
             ).classes("mt-4")
+
+        with ui.card().classes("p-4"):
+            ui.label("Remises de chèques").classes("text-lg font-semibold")
+            ui.label(
+                "Préparation des bordereaux mensuels et suivi des dépôts en banque."
+            ).classes("text-sm text-gray-600 mt-1")
+            ui.button(
+                "Gérer les remises de chèques",
+                icon="account_balance",
+                on_click=lambda: ui.navigate.to("/remises_cheques"),
+            ).classes("mt-4")
+
+        with ui.card().classes("p-4"):
+            ui.label("Soldes Familles").classes("text-lg font-semibold")
+            ui.label(
+                "État des sommes dues, règlements en attente et export CSV."
+            ).classes("text-sm text-gray-600 mt-1")
+            ui.button(
+                "Voir les soldes familles",
+                icon="account_balance_wallet",
+                on_click=lambda: ui.navigate.to("/soldes_familles"),
+            ).classes("mt-4")

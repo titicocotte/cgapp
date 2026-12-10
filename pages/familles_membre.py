@@ -2,7 +2,6 @@ from decimal import Decimal
 from typing import Callable
 from nicegui import ui
 from pages.familles_detail import _calculer_age, _formater_tarif_fr
-from pages.remises_dialogue import ajouter_bouton_gestion_remises
 from services.adhesions_service import (
     AdhesionErreur,
     enregistrer_adhesion,
@@ -584,15 +583,11 @@ class ZoneMembreDetail:
                 ui.separator().classes("my-1")
 
                 with ui.row().classes("w-full items-center justify-between gap-2"):
-                    ui.label(
-                        f"Remises du membre : {_formater_tarif_fr(total_remises_membre)}"
-                    ).classes("text-xs text-green-800 font-semibold")
-
-                    ajouter_bouton_gestion_remises(
-                        famille["id"],
-                        self.saison_courante_id,
-                        membre_id=membre["id"],
-                        on_change=lambda: self.on_finances_change(membre),
+                    ui.label("Remises du membre").classes(
+                        "text-xs text-green-800 font-semibold"
+                    )
+                    ui.label(_formater_tarif_fr(total_remises_membre)).classes(
+                        "text-xs text-green-800 font-bold"
                     )
 
                 with ui.row().classes("w-full items-center justify-between pt-1"):

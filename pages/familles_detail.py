@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Callable
 from nicegui import ui
+from pages.reglements_dialogue import ouvrir_dialogue_reglements_famille
 from pages.remises_dialogue import ajouter_bouton_gestion_remises
 from services.familles_service import (
     FamilleErreur,
@@ -15,6 +16,7 @@ from services.familles_service import (
     supprimer_famille,
     supprimer_membre,
 )
+from services.reglements_service import get_total_reglements_famille
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
 STYLE_MEMBRE_BASE = (
@@ -106,6 +108,15 @@ class ZoneFamilleDetail:
 
         self.conteneur_total.clear()
         bilan = get_bilan_financier_famille(famille["id"], self.saison_courante_id)
+        total_apres_remises = Decimal(str(bilan["total_general"])).quantize(
+            Decimal("0.01")
+        )
+        total_regle = get_total_reglements_famille(
+            famille["id"], self.saison_courante_id
+        ).quantize(Decimal("0.01"))
+        reste_a_payer = (total_apres_remises - total_regle).quantize(Decimal("0.01"))
+        est_solde = reste_a_payer <= Decimal("0.00")
+
         with self.conteneur_total:
             if self.saison_courante_id is None:
                 ui.label("Aucune saison courante configurée.").classes(
@@ -119,7 +130,7 @@ class ZoneFamilleDetail:
                 return
 
             with ui.column().classes(
-                "w-full gap-1 p-3 bg-blue-50 border border-blue-200 rounded-lg"
+                "w-full gap-2 p-3 bg-blue-50 border border-blue-200 rounded-lg"
             ):
                 with ui.row().classes("w-full items-center justify-between"):
                     titre_bilan = (
@@ -128,7 +139,7 @@ class ZoneFamilleDetail:
                         else "Total après remises (saison)"
                     )
                     ui.label(titre_bilan).classes("text-sm font-semibold text-blue-900")
-                    ui.label(_formater_tarif_fr(bilan["total_general"])).classes(
+                    ui.label(_formater_tarif_fr(total_apres_remises)).classes(
                         "text-lg font-bold text-blue-900"
                     )
                 ui.label(
@@ -138,11 +149,54 @@ class ZoneFamilleDetail:
                 ui.label(
                     f"Total des remises : {_formater_tarif_fr(bilan['total_remises'])}"
                 ).classes("text-xs text-green-800 font-semibold")
-                ajouter_bouton_gestion_remises(
-                    famille["id"],
-                    self.saison_courante_id,
-                    on_change=self.on_structure_change,
-                )
+
+                with ui.column().classes(
+                    "w-full gap-1.5 p-2.5 mt-1 bg-white border border-gray-200 rounded-md"
+                ):
+                    with ui.row().classes("w-full items-center justify-between"):
+                        ui.label("Réglé").classes("text-sm font-medium text-gray-700")
+                        ui.label(_formater_tarif_fr(total_regle)).classes(
+                            "text-base font-bold text-green-700"
+                        )
+
+                    ui.separator()
+
+                    with ui.row().classes("w-full items-center justify-between"):
+                        if est_solde:
+                            ui.label("État du compte").classes(
+                                "text-sm font-medium text-gray-700"
+                            )
+                            ui.label("Soldé").style(
+                                "background-color: #dcfce7; color: #166534; padding: 2px 10px; "
+                                "border-radius: 6px; font-size: 13px; font-weight: 700;"
+                            )
+                        else:
+                            ui.label("Reste à régler").classes(
+                                "text-sm font-semibold text-amber-900"
+                            )
+                            ui.label(_formater_tarif_fr(reste_a_payer)).classes(
+                                "text-base font-bold text-amber-800"
+                            )
+
+                with ui.row().classes(
+                    "w-full justify-between items-center gap-2 pt-1 flex-wrap"
+                ):
+                    ajouter_bouton_gestion_remises(
+                        famille["id"],
+                        self.saison_courante_id,
+                        on_change=self.on_structure_change,
+                    )
+                    ui.button(
+                        "Règlements",
+                        icon="payments",
+                        on_click=lambda: ouvrir_dialogue_reglements_famille(
+                            famille=famille,
+                            saison_id=self.saison_courante_id,
+                            libelle_saison=self.libelle_saison_courante,
+                            total_apres_remises=total_apres_remises,
+                            on_change=self.rafraichir_total_famille,
+                        ),
+                    ).props("dense outline")
 
     def ouvrir_dialogue_famille(self, famille: dict | None) -> None:
         est_creation = famille is None
@@ -157,7 +211,12 @@ class ZoneFamilleDetail:
 
             with ui.row().classes("w-full gap-3"):
                 f_civilite = ui.select(
-                    options={"": "Non précisé", "M.": "M.", "Mme": "Mme", "Famille": "Famille"},
+                    options={
+                        "": "Non précisé",
+                        "M.": "M.",
+                        "Mme": "Mme",
+                        "Famille": "Famille",
+                    },
                     value="" if est_creation else (famille.get("civilite") or ""),
                     label="Civilité",
                 ).classes("w-36")
@@ -200,10 +259,14 @@ class ZoneFamilleDetail:
                     value="" if est_creation else (famille.get("email") or ""),
                 ).classes("flex-1")
 
-            f_notes = ui.textarea(
-                "Notes",
-                value="" if est_creation else (famille.get("notes") or ""),
-            ).props("rows=2").classes("w-full mt-2")
+            f_notes = (
+                ui.textarea(
+                    "Notes",
+                    value="" if est_creation else (famille.get("notes") or ""),
+                )
+                .props("rows=2")
+                .classes("w-full mt-2")
+            )
 
             def _enregistrer() -> None:
                 nom_net = (f_nom.value or "").strip()
@@ -250,7 +313,9 @@ class ZoneFamilleDetail:
 
             with ui.row().classes("w-full justify-end gap-2 mt-4"):
                 ui.button("Annuler", on_click=dlg.close).props("flat")
-                ui.button("Créer" if est_creation else "Enregistrer", on_click=_enregistrer)
+                ui.button(
+                    "Créer" if est_creation else "Enregistrer", on_click=_enregistrer
+                )
 
         dlg.open()
 
@@ -258,7 +323,9 @@ class ZoneFamilleDetail:
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
             ui.label("Supprimer la famille").classes("text-lg font-semibold mb-2")
             lib = famille.get("libelle") or famille.get("nom") or ""
-            ui.label(f"Confirmer la suppression de « {lib} » ?").classes("text-sm text-gray-700")
+            ui.label(f"Confirmer la suppression de « {lib} » ?").classes(
+                "text-sm text-gray-700"
+            )
 
             def _confirmer() -> None:
                 try:
@@ -357,10 +424,14 @@ class ZoneFamilleDetail:
                     value="" if est_creation else (membre.get("tel_prevenir_3") or ""),
                 ).classes("flex-1")
 
-            m_notes = ui.textarea(
-                "Notes (médical, remarques...)",
-                value="" if est_creation else (membre.get("notes") or ""),
-            ).props("rows=2").classes("w-full mt-2")
+            m_notes = (
+                ui.textarea(
+                    "Notes (médical, remarques...)",
+                    value="" if est_creation else (membre.get("notes") or ""),
+                )
+                .props("rows=2")
+                .classes("w-full mt-2")
+            )
 
             def _enregistrer() -> None:
                 nom_net = (m_nom.value or "").strip()
@@ -424,7 +495,9 @@ class ZoneFamilleDetail:
 
             with ui.row().classes("w-full justify-end gap-2 mt-4"):
                 ui.button("Annuler", on_click=dlg.close).props("flat")
-                ui.button("Ajouter" if est_creation else "Enregistrer", on_click=_enregistrer)
+                ui.button(
+                    "Ajouter" if est_creation else "Enregistrer", on_click=_enregistrer
+                )
 
         dlg.open()
 
@@ -589,4 +662,3 @@ class ZoneFamilleDetail:
 
         self.rafraichir_total_famille()
         self.on_membre_change(famille, membre_actif)
-        
