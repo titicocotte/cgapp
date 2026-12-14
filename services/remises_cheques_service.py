@@ -38,15 +38,19 @@ def lister_cheques_disponibles(
             f.prenom AS famille_prenom,
             r.id_saison,
             mr.libelle AS mode_reglement,
+            r.id_banque,
+            b.nom AS banque,
             r.date_reglement,
             COALESCE(r.date_encaissement, r.date_reglement) AS date_encaissement,
             to_char(COALESCE(r.date_encaissement, r.date_reglement), 'YYYY-MM') AS mois_cle,
             r.montant,
+            r.emetteur,
             r.reference,
             r.notes
         FROM public.reglements r
         JOIN public.modes_reglement mr ON mr.id = r.id_mode_reglement
         JOIN public.familles f ON f.id = r.id_famille
+        LEFT JOIN public.banques b ON b.id = r.id_banque
         WHERE {where_clause}
         ORDER BY COALESCE(r.date_encaissement, r.date_reglement) ASC, f.nom ASC, r.id ASC
     """
@@ -60,6 +64,7 @@ def creer_remise_cheques(
     saison_id: int,
     reglement_ids: list[int],
     date_remise: date,
+    reference: str | None = None,
     libelle: str | None = None,
     notes: str | None = None,
 ) -> int:
@@ -69,6 +74,7 @@ def creer_remise_cheques(
             "Sélectionnez au moins un chèque pour créer la remise."
         )
 
+    ref_net = (reference or "").strip() or None
     lib_net = (libelle or "").strip() or None
     notes_net = (notes or "").strip() or None
 
@@ -101,11 +107,11 @@ def creer_remise_cheques(
                 cur.execute(
                     """
                     INSERT INTO public.remises_cheques
-                        (id_saison, date_remise, libelle, statut, notes)
-                    VALUES (%s, %s, %s, 'brouillon', %s)
+                        (id_saison, date_remise, reference, libelle, statut, notes)
+                    VALUES (%s, %s, %s, %s, 'brouillon', %s)
                     RETURNING id
                     """,
-                    (saison_id, date_remise, lib_net, notes_net),
+                    (saison_id, date_remise, ref_net, lib_net, notes_net),
                 )
                 remise_id = int(cur.fetchone()["id"])
 
@@ -123,6 +129,33 @@ def creer_remise_cheques(
         raise RemiseChequesErreur("Saison ou règlement invalide.") from exc
 
 
+def modifier_remise_cheques(
+    remise_id: int,
+    date_remise: date,
+    reference: str | None = None,
+    libelle: str | None = None,
+    notes: str | None = None,
+) -> None:
+    ref_net = (reference or "").strip() or None
+    lib_net = (libelle or "").strip() or None
+    notes_net = (notes or "").strip() or None
+
+    sql = """
+        UPDATE public.remises_cheques
+        SET date_remise = %s,
+            reference = %s,
+            libelle = %s,
+            notes = %s
+        WHERE id = %s
+    """
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (date_remise, ref_net, lib_net, notes_net, remise_id))
+            if cur.rowcount == 0:
+                raise RemiseChequesErreur("Remise de chèques introuvable.")
+        conn.commit()
+
+
 def lister_remises_cheques(saison_id: int | None) -> list[dict]:
     if saison_id is None:
         return []
@@ -132,6 +165,7 @@ def lister_remises_cheques(saison_id: int | None) -> list[dict]:
             rc.id,
             rc.id_saison,
             rc.date_remise,
+            rc.reference,
             rc.libelle,
             rc.statut,
             rc.date_depot,
@@ -141,7 +175,7 @@ def lister_remises_cheques(saison_id: int | None) -> list[dict]:
         FROM public.remises_cheques rc
         LEFT JOIN public.reglements r ON r.id_remise_cheque = rc.id
         WHERE rc.id_saison = %s
-        GROUP BY rc.id, rc.id_saison, rc.date_remise, rc.libelle, rc.statut, rc.date_depot, rc.notes
+        GROUP BY rc.id, rc.id_saison, rc.date_remise, rc.reference, rc.libelle, rc.statut, rc.date_depot, rc.notes
         ORDER BY rc.date_remise DESC, rc.id DESC
     """
     with get_connexion() as conn:
@@ -157,14 +191,18 @@ def lister_cheques_remise(remise_id: int) -> list[dict]:
             r.id_famille,
             f.nom AS famille_nom,
             f.prenom AS famille_prenom,
+            r.id_banque,
+            b.nom AS banque,
             r.date_reglement,
             COALESCE(r.date_encaissement, r.date_reglement) AS date_encaissement,
             r.montant,
+            r.emetteur,
             r.reference,
             r.notes,
             r.encaisse
         FROM public.reglements r
         JOIN public.familles f ON f.id = r.id_famille
+        LEFT JOIN public.banques b ON b.id = r.id_banque
         WHERE r.id_remise_cheque = %s
         ORDER BY COALESCE(r.date_encaissement, r.date_reglement) ASC, f.nom ASC, r.id ASC
     """

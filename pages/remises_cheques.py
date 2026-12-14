@@ -8,6 +8,7 @@ from services.remises_cheques_service import (
     lister_cheques_remise,
     lister_remises_cheques,
     marquer_remise_deposee,
+    modifier_remise_cheques,
     retirer_cheque_de_remise,
     supprimer_remise_cheques,
 )
@@ -48,6 +49,14 @@ def _nom_famille(ligne: dict) -> str:
     prenom = (ligne.get("famille_prenom") or "").strip()
     nom = (ligne.get("famille_nom") or "").strip()
     return f"{prenom} {nom}".strip() or f"Famille #{ligne.get('id_famille')}"
+
+
+def _libelle_payeur(ligne: dict) -> str:
+    famille_txt = _nom_famille(ligne)
+    emetteur_txt = (ligne.get("emetteur") or "").strip()
+    if emetteur_txt:
+        return f"{famille_txt} (Émetteur : {emetteur_txt})"
+    return famille_txt
 
 
 def _champ_date_fr(label: str, value: str = "") -> ui.date_input:
@@ -191,8 +200,12 @@ def contenu_remises_cheques() -> None:
                     c_date = _champ_date_fr(
                         "Date de remise *", value=formater_date_fr(date.today())
                     ).classes("w-full")
+                    c_reference = ui.input(
+                        "N° / Référence de remise",
+                        placeholder="Ex. REM-2026-12-01",
+                    ).classes("w-full mt-2")
                     c_libelle = ui.input(
-                        "Libellé / N° bordereau",
+                        "Libellé du bordereau",
                         placeholder="Ex. Remise chèques Décembre 2026",
                     ).classes("w-full mt-2")
                     c_notes = ui.input(
@@ -211,6 +224,7 @@ def contenu_remises_cheques() -> None:
                                 saison_id=int(select_saison.value),
                                 reglement_ids=[int(c["id"]) for c in selectionnes],
                                 date_remise=d_rem,
+                                reference=c_reference.value,
                                 libelle=c_libelle.value,
                                 notes=c_notes.value,
                             )
@@ -252,6 +266,7 @@ def contenu_remises_cheques() -> None:
                         est_coche = cid in cheques_coches
                         date_enc_str = formater_date_fr(c.get("date_encaissement"))
                         date_reg_str = formater_date_fr(c.get("date_reglement"))
+                        banque_txt = (c.get("banque") or "").strip()
 
                         with ui.card().classes(
                             "w-full p-2.5 bg-white border border-gray-200"
@@ -271,12 +286,17 @@ def contenu_remises_cheques() -> None:
                                             ui.label(date_enc_str).classes(
                                                 "text-sm font-bold text-blue-900"
                                             )
-                                            ui.label(_nom_famille(c)).classes(
+                                            ui.label(_libelle_payeur(c)).classes(
                                                 "text-sm font-semibold text-gray-900"
                                             )
                                             ui.label(_formater_eur(c["montant"])).classes(
                                                 "text-sm font-bold text-gray-900"
                                             )
+                                            if banque_txt:
+                                                ui.badge(
+                                                    f"Banque : {banque_txt}",
+                                                    color="teal",
+                                                ).props("outline")
                                             if c.get("reference"):
                                                 ui.badge(
                                                     f"Chèque n° {c['reference']}",
@@ -294,10 +314,66 @@ def contenu_remises_cheques() -> None:
         with ui.tab_panel(tab_bordereaux):
             conteneur_bordereaux = ui.column().classes("w-full gap-3")
 
+            def _ouvrir_dialogue_edition_remise(remise: dict) -> None:
+                titre_bord = remise.get("libelle") or f"Remise #{remise['id']}"
+                with ui.dialog() as dlg_edit, ui.card().classes("w-full max-w-md p-4"):
+                    ui.label(f"Modifier — {titre_bord}").classes(
+                        "text-lg font-semibold mb-2"
+                    )
+
+                    c_date = _champ_date_fr(
+                        "Date de remise *",
+                        value=formater_date_fr(remise.get("date_remise")),
+                    ).classes("w-full")
+                    c_reference = ui.input(
+                        "N° / Référence de remise",
+                        placeholder="Ex. REM-2026-12-01",
+                        value=remise.get("reference") or "",
+                    ).classes("w-full mt-2")
+                    c_libelle = ui.input(
+                        "Libellé du bordereau",
+                        placeholder="Ex. Remise chèques Décembre 2026",
+                        value=remise.get("libelle") or "",
+                    ).classes("w-full mt-2")
+                    c_notes = ui.input(
+                        "Notes (optionnel)",
+                        value=remise.get("notes") or "",
+                    ).classes("w-full mt-2")
+
+                    def _enregistrer() -> None:
+                        try:
+                            d_rem = parser_date_fr((c_date.value or "").strip())
+                        except ValueError as exc:
+                            ui.notify(str(exc), type="warning")
+                            return
+
+                        try:
+                            modifier_remise_cheques(
+                                remise_id=int(remise["id"]),
+                                date_remise=d_rem,
+                                reference=c_reference.value,
+                                libelle=c_libelle.value,
+                                notes=c_notes.value,
+                            )
+                            dlg_edit.close()
+                            ui.notify("Bordereau mis à jour", type="positive")
+                            rafraichir_tout()
+                        except RemiseChequesErreur as exc:
+                            ui.notify(str(exc), type="warning")
+                        except Exception as exc:
+                            ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+                    with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                        ui.button("Annuler", on_click=dlg_edit.close).props("flat")
+                        ui.button("Enregistrer", on_click=_enregistrer)
+
+                dlg_edit.open()
+
             def _ouvrir_detail_remise(remise: dict) -> None:
                 cheques_lies = lister_cheques_remise(int(remise["id"]))
                 est_deposee = remise.get("statut") == "deposee"
                 titre_bord = remise.get("libelle") or f"Remise #{remise['id']}"
+                ref_bord = (remise.get("reference") or "").strip()
 
                 with ui.dialog() as dlg_det, ui.card().classes(
                     "w-full max-w-2xl p-4"
@@ -305,8 +381,9 @@ def contenu_remises_cheques() -> None:
                     ui.label(f"{titre_bord} — Détail des chèques").classes(
                         "text-lg font-semibold mb-1"
                     )
+                    ref_info = f"Réf. : {ref_bord}  •  " if ref_bord else ""
                     ui.label(
-                        f"Date de remise : {formater_date_fr(remise.get('date_remise'))}  •  "
+                        f"{ref_info}Date de remise : {formater_date_fr(remise.get('date_remise'))}  •  "
                         f"{remise.get('nb_cheques', 0)} chèque(s)  •  "
                         f"Total : {_formater_eur(remise.get('montant_total'))}"
                     ).classes("text-xs text-gray-600 mb-3")
@@ -315,6 +392,7 @@ def contenu_remises_cheques() -> None:
                         "w-full gap-2 max-h-[55vh] overflow-y-auto"
                     ):
                         for ch in cheques_lies:
+                            banque_txt = (ch.get("banque") or "").strip()
                             with ui.card().classes(
                                 "w-full p-2 bg-gray-50 border border-gray-200"
                             ):
@@ -323,19 +401,19 @@ def contenu_remises_cheques() -> None:
                                 ):
                                     with ui.column().classes("gap-0"):
                                         ui.label(
-                                            f"{_nom_famille(ch)} — {_formater_eur(ch['montant'])}"
+                                            f"{_libelle_payeur(ch)} — {_formater_eur(ch['montant'])}"
                                         ).classes("text-sm font-semibold")
                                         d_enc = formater_date_fr(
                                             ch.get("date_encaissement")
                                         )
-                                        ref_txt = (
-                                            f"  •  N° {ch['reference']}"
-                                            if ch.get("reference")
-                                            else ""
+                                        details = [f"Encaissement : {d_enc}"]
+                                        if banque_txt:
+                                            details.append(f"Banque : {banque_txt}")
+                                        if ch.get("reference"):
+                                            details.append(f"N° {ch['reference']}")
+                                        ui.label("  •  ".join(details)).classes(
+                                            "text-xs text-gray-600"
                                         )
-                                        ui.label(
-                                            f"Encaissement : {d_enc}{ref_txt}"
-                                        ).classes("text-xs text-gray-600")
 
                                     if not est_deposee:
                                         ui.button(
@@ -363,12 +441,14 @@ def contenu_remises_cheques() -> None:
 
             def _ouvrir_dialogue_depot(remise: dict) -> None:
                 titre_bord = remise.get("libelle") or f"Remise #{remise['id']}"
+                ref_bord = (remise.get("reference") or "").strip()
                 with ui.dialog() as dlg_dep, ui.card().classes("w-full max-w-sm p-4"):
                     ui.label("Valider le dépôt en banque").classes(
                         "text-lg font-semibold mb-1"
                     )
+                    ref_txt = f" [{ref_bord}]" if ref_bord else ""
                     ui.label(
-                        f"{titre_bord} ({remise.get('nb_cheques', 0)} chèque(s), "
+                        f"{titre_bord}{ref_txt} ({remise.get('nb_cheques', 0)} chèque(s), "
                         f"{_formater_eur(remise.get('montant_total'))})"
                     ).classes("text-sm text-gray-700 mb-3")
                     ui.label(
@@ -452,6 +532,7 @@ def contenu_remises_cheques() -> None:
                     for rem in remises:
                         est_deposee = rem.get("statut") == "deposee"
                         titre_bord = rem.get("libelle") or f"Remise #{rem['id']}"
+                        ref_bord = (rem.get("reference") or "").strip()
                         d_rem = formater_date_fr(rem.get("date_remise"))
                         d_dep = (
                             formater_date_fr(rem.get("date_depot"))
@@ -470,6 +551,11 @@ def contenu_remises_cheques() -> None:
                                         ui.label(titre_bord).classes(
                                             "text-base font-bold text-gray-900"
                                         )
+                                        if ref_bord:
+                                            ui.badge(
+                                                f"Réf. {ref_bord}",
+                                                color="blue-grey",
+                                            )
                                         ui.badge(
                                             "Déposée" if est_deposee else "En préparation",
                                             color="green" if est_deposee else "amber",
@@ -491,6 +577,14 @@ def contenu_remises_cheques() -> None:
                                     )
 
                                 with ui.row().classes("items-center gap-2"):
+                                    ui.button(
+                                        icon="edit",
+                                        on_click=lambda _e, item=rem: _ouvrir_dialogue_edition_remise(
+                                            item
+                                        ),
+                                    ).props("flat round dense").tooltip(
+                                        "Modifier le bordereau"
+                                    )
                                     ui.button(
                                         "Détail",
                                         icon="visibility",

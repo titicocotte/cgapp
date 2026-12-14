@@ -2,10 +2,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Callable
 from nicegui import ui
+from db.connexion import get_connexion
 from services.reglements_service import (
     ReglementErreur,
     creer_reglement,
     get_total_reglements_famille,
+    lister_banques,
     lister_modes_reglement,
     lister_reglements_famille,
     modifier_reglement,
@@ -27,6 +29,34 @@ def _champ_date_fr(label: str, value: str = "") -> ui.date_input:
     return champ
 
 
+def _lister_options_familles(
+    famille_courante_id: int,
+    libelle_courant: str,
+) -> dict[int, str]:
+    options: dict[int, str] = {}
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, nom, prenom
+                FROM public.familles
+                ORDER BY nom ASC, prenom ASC, id ASC
+                """
+            )
+            lignes = cur.fetchall()
+
+    for f in lignes:
+        fid = int(f["id"])
+        nom = (f.get("nom") or "").strip()
+        prenom = (f.get("prenom") or "").strip()
+        lib = f"{nom} {prenom}".strip() or f"Famille #{fid}"
+        options[fid] = lib
+
+    if int(famille_courante_id) not in options:
+        options[int(famille_courante_id)] = libelle_courant
+    return options
+
+
 def ouvrir_dialogue_reglements_famille(
     famille: dict,
     saison_id: int | None,
@@ -38,6 +68,7 @@ def ouvrir_dialogue_reglements_famille(
         ui.notify("Aucune saison courante configurée.", type="warning")
         return
 
+    famille_courante_id = int(famille["id"])
     lib_fam = famille.get("libelle") or famille.get("nom") or "Famille"
     titre_saison = f" — {libelle_saison}" if libelle_saison else ""
 
@@ -75,7 +106,35 @@ def ouvrir_dialogue_reglements_famille(
                 else int(reglement["id_mode_reglement"])
             )
 
-            total_deja_regle = get_total_reglements_famille(famille["id"], saison_id)
+            options_familles = _lister_options_familles(
+                famille_courante_id=famille_courante_id,
+                libelle_courant=lib_fam,
+            )
+            famille_defaut = (
+                famille_courante_id
+                if est_creation
+                else int(reglement.get("id_famille") or famille_courante_id)
+            )
+            if famille_defaut not in options_familles:
+                options_familles[famille_defaut] = f"Famille #{famille_defaut}"
+
+            banques = lister_banques(actifs_uniquement=True)
+            options_banques: dict[int | None, str] = {None: "Non précisée"}
+            for b in banques:
+                options_banques[int(b["id"])] = b["nom"]
+
+            banque_defaut: int | None = None
+            if not est_creation and reglement.get("id_banque") is not None:
+                banque_actuelle_id = int(reglement["id_banque"])
+                if banque_actuelle_id not in options_banques:
+                    options_banques[banque_actuelle_id] = reglement.get(
+                        "banque", f"Banque #{banque_actuelle_id}"
+                    )
+                banque_defaut = banque_actuelle_id
+
+            total_deja_regle = get_total_reglements_famille(
+                famille_courante_id, saison_id
+            )
             reste_actuel = Decimal(str(total_apres_remises)) - total_deja_regle
             if est_creation and reste_actuel > Decimal("0.00"):
                 montant_defaut = f"{reste_actuel.quantize(Decimal('0.01'))}"
@@ -113,6 +172,15 @@ def ouvrir_dialogue_reglements_famille(
             with ui.dialog() as dlg_form, ui.card().classes("w-full max-w-lg p-4"):
                 ui.label(titre_form).classes("text-base font-semibold mb-2")
 
+                if not est_creation:
+                    c_famille = ui.select(
+                        options=options_familles,
+                        value=famille_defaut,
+                        label="Famille *",
+                    ).classes("w-full mb-2")
+                else:
+                    c_famille = None
+
                 with ui.row().classes("w-full gap-3"):
                     c_date_reg = _champ_date_fr(
                         "Date règlement *", value=date_reg_defaut
@@ -129,6 +197,18 @@ def ouvrir_dialogue_reglements_famille(
                         options=options_modes,
                         value=mode_defaut,
                         label="Mode *",
+                    ).classes("flex-1")
+                    c_banque = ui.select(
+                        options=options_banques,
+                        value=banque_defaut,
+                        label="Banque",
+                    ).classes("flex-1")
+
+                with ui.row().classes("w-full gap-3 mt-2"):
+                    c_emetteur = ui.input(
+                        "Émetteur (si différent)",
+                        placeholder=lib_fam,
+                        value="" if est_creation else (reglement.get("emetteur") or ""),
                     ).classes("flex-1")
                     c_ref = ui.input(
                         "Référence (n° chèque, virement...)",
@@ -161,29 +241,41 @@ def ouvrir_dialogue_reglements_famille(
                     try:
                         if est_creation:
                             creer_reglement(
-                                famille_id=famille["id"],
+                                famille_id=famille_courante_id,
                                 saison_id=saison_id,
                                 id_mode_reglement=c_mode.value,
                                 date_reglement=date_reg_val,
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
                                 montant=c_montant.value,
+                                id_banque=c_banque.value,
+                                emetteur=c_emetteur.value,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
                             )
                             ui.notify("Règlement ajouté", type="positive")
                         else:
+                            nouvelle_famille_id = int(c_famille.value)
                             modifier_reglement(
                                 reglement_id=reglement["id"],
+                                id_famille=nouvelle_famille_id,
                                 id_mode_reglement=c_mode.value,
                                 date_reglement=date_reg_val,
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
                                 montant=c_montant.value,
+                                id_banque=c_banque.value,
+                                emetteur=c_emetteur.value,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
                             )
-                            ui.notify("Règlement mis à jour", type="positive")
+                            if nouvelle_famille_id != famille_courante_id:
+                                ui.notify(
+                                    f"Règlement rattaché à {options_familles[nouvelle_famille_id]}",
+                                    type="positive",
+                                )
+                            else:
+                                ui.notify("Règlement mis à jour", type="positive")
 
                         dlg_form.close()
                         _rafraichir_dialogue()
@@ -234,7 +326,7 @@ def ouvrir_dialogue_reglements_famille(
             conteneur_resume.clear()
             conteneur_liste.clear()
 
-            reglements = lister_reglements_famille(famille["id"], saison_id)
+            reglements = lister_reglements_famille(famille_courante_id, saison_id)
             total_regle = sum(
                 (Decimal(str(r["montant"])) for r in reglements),
                 Decimal("0.00"),
@@ -283,6 +375,8 @@ def ouvrir_dialogue_reglements_famille(
                         r.get("date_encaissement") or r.get("date_reglement")
                     )
                     date_enc_str = formater_date_fr(date_enc_source)
+                    emetteur_txt = (r.get("emetteur") or "").strip()
+                    banque_txt = (r.get("banque") or "").strip()
 
                     with ui.card().classes(
                         "w-full p-2.5 bg-white border border-gray-200"
@@ -303,6 +397,16 @@ def ouvrir_dialogue_reglements_famille(
                                         "Encaissé" if est_encaisse else "À encaisser",
                                         color="green" if est_encaisse else "amber",
                                     )
+                                    if banque_txt:
+                                        ui.badge(
+                                            f"Banque : {banque_txt}",
+                                            color="teal",
+                                        ).props("outline")
+                                    if emetteur_txt:
+                                        ui.badge(
+                                            f"Émetteur : {emetteur_txt}",
+                                            color="indigo",
+                                        ).props("outline")
 
                                 ui.label(
                                     f"Reçu le {date_reg_str}  •  Encaissement : {date_enc_str}"
