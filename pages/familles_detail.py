@@ -16,7 +16,7 @@ from services.familles_service import (
     supprimer_famille,
     supprimer_membre,
 )
-from services.reglements_service import get_total_reglements_famille
+from services.mouvements_service import calculer_synthese_mouvements
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
 STYLE_MEMBRE_BASE = (
@@ -111,9 +111,16 @@ class ZoneFamilleDetail:
         total_apres_remises = Decimal(str(bilan["total_general"])).quantize(
             Decimal("0.01")
         )
-        total_regle = get_total_reglements_famille(
-            famille["id"], self.saison_courante_id
-        ).quantize(Decimal("0.01"))
+        if self.saison_courante_id is not None:
+            synthese_reglements = calculer_synthese_mouvements(
+                id_saison=int(self.saison_courante_id),
+                id_famille=int(famille["id"]),
+            )
+            total_regle = Decimal(
+                str(synthese_reglements["total_recettes"])
+            ).quantize(Decimal("0.01"))
+        else:
+            total_regle = Decimal("0.00")
         reste_a_payer = (total_apres_remises - total_regle).quantize(Decimal("0.01"))
         est_solde = reste_a_payer <= Decimal("0.00")
 

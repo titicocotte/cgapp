@@ -3,15 +3,19 @@ from decimal import Decimal
 from typing import Callable
 from nicegui import ui
 from db.connexion import get_connexion
+from services.mouvements_categories_service import lister_categories_mouvements
+from services.mouvements_service import (
+    MouvementErreur,
+    SENS_RECETTE,
+    calculer_synthese_mouvements,
+    creer_mouvement,
+    lister_mouvements,
+    modifier_mouvement,
+    supprimer_mouvement,
+)
 from services.reglements_service import (
-    ReglementErreur,
-    creer_reglement,
-    get_total_reglements_famille,
     lister_banques,
     lister_modes_reglement,
-    lister_reglements_famille,
-    modifier_reglement,
-    supprimer_reglement,
 )
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
@@ -57,6 +61,17 @@ def _lister_options_familles(
     return options
 
 
+def _id_categorie_inscription() -> int | None:
+    categories = lister_categories_mouvements(
+        actifs_uniquement=False,
+        sens=SENS_RECETTE,
+    )
+    for cat in categories:
+        if (cat.get("nom") or "").strip().lower() == "inscription / adhésion":
+            return int(cat["id"])
+    return None
+
+
 def ouvrir_dialogue_reglements_famille(
     famille: dict,
     saison_id: int | None,
@@ -71,6 +86,7 @@ def ouvrir_dialogue_reglements_famille(
     famille_courante_id = int(famille["id"])
     lib_fam = famille.get("libelle") or famille.get("nom") or "Famille"
     titre_saison = f" — {libelle_saison}" if libelle_saison else ""
+    categorie_inscription_id = _id_categorie_inscription()
 
     with ui.dialog() as dlg, ui.card().classes("w-full max-w-2xl p-4"):
         ui.label(f"Règlements — {lib_fam}{titre_saison}").classes(
@@ -82,18 +98,18 @@ def ouvrir_dialogue_reglements_famille(
             "w-full gap-2 max-h-[55vh] overflow-y-auto"
         )
 
-        def _ouvrir_formulaire_reglement(reglement: dict | None) -> None:
-            est_creation = reglement is None
+        def _ouvrir_formulaire_reglement(mouvement: dict | None) -> None:
+            est_creation = mouvement is None
             modes = lister_modes_reglement(actifs_uniquement=True)
             options_modes: dict[int, str] = {
                 int(m["id"]): m["libelle"] for m in modes
             }
 
             if not est_creation:
-                mode_actuel_id = int(reglement["id_mode_reglement"])
+                mode_actuel_id = int(mouvement["id_mode_reglement"])
                 if mode_actuel_id not in options_modes:
-                    options_modes[mode_actuel_id] = reglement.get(
-                        "mode_reglement", f"Mode #{mode_actuel_id}"
+                    options_modes[mode_actuel_id] = mouvement.get(
+                        "mode_reglement_libelle", f"Mode #{mode_actuel_id}"
                     )
 
             if not options_modes:
@@ -103,7 +119,7 @@ def ouvrir_dialogue_reglements_famille(
             mode_defaut = (
                 next(iter(options_modes))
                 if est_creation
-                else int(reglement["id_mode_reglement"])
+                else int(mouvement["id_mode_reglement"])
             )
 
             options_familles = _lister_options_familles(
@@ -113,7 +129,7 @@ def ouvrir_dialogue_reglements_famille(
             famille_defaut = (
                 famille_courante_id
                 if est_creation
-                else int(reglement.get("id_famille") or famille_courante_id)
+                else int(mouvement.get("id_famille") or famille_courante_id)
             )
             if famille_defaut not in options_familles:
                 options_familles[famille_defaut] = f"Famille #{famille_defaut}"
@@ -124,17 +140,21 @@ def ouvrir_dialogue_reglements_famille(
                 options_banques[int(b["id"])] = b["nom"]
 
             banque_defaut: int | None = None
-            if not est_creation and reglement.get("id_banque") is not None:
-                banque_actuelle_id = int(reglement["id_banque"])
+            if not est_creation and mouvement.get("id_banque") is not None:
+                banque_actuelle_id = int(mouvement["id_banque"])
                 if banque_actuelle_id not in options_banques:
-                    options_banques[banque_actuelle_id] = reglement.get(
-                        "banque", f"Banque #{banque_actuelle_id}"
+                    options_banques[banque_actuelle_id] = mouvement.get(
+                        "banque_nom", f"Banque #{banque_actuelle_id}"
                     )
                 banque_defaut = banque_actuelle_id
 
-            total_deja_regle = get_total_reglements_famille(
-                famille_courante_id, saison_id
+            synthese_courante = calculer_synthese_mouvements(
+                id_saison=int(saison_id),
+                id_famille=famille_courante_id,
             )
+            total_deja_regle = Decimal(
+                str(synthese_courante["total_recettes"])
+            ).quantize(Decimal("0.01"))
             reste_actuel = Decimal(str(total_apres_remises)) - total_deja_regle
             if est_creation and reste_actuel > Decimal("0.00"):
                 montant_defaut = f"{reste_actuel.quantize(Decimal('0.01'))}"
@@ -142,25 +162,25 @@ def ouvrir_dialogue_reglements_famille(
                 montant_defaut = ""
             else:
                 montant_defaut = (
-                    f"{Decimal(str(reglement['montant'])).quantize(Decimal('0.01'))}"
+                    f"{Decimal(str(mouvement['montant'])).quantize(Decimal('0.01'))}"
                 )
 
             date_reg_defaut = (
                 formater_date_fr(date.today())
                 if est_creation
-                else formater_date_fr(reglement.get("date_reglement"))
+                else formater_date_fr(mouvement.get("date_operation"))
             )
             date_enc_source = (
                 date.today()
                 if est_creation
                 else (
-                    reglement.get("date_encaissement")
-                    or reglement.get("date_reglement")
+                    mouvement.get("date_encaissement")
+                    or mouvement.get("date_operation")
                 )
             )
             date_enc_defaut = formater_date_fr(date_enc_source)
             encaisse_defaut = (
-                False if est_creation else bool(reglement.get("encaisse"))
+                False if est_creation else bool(mouvement.get("encaisse"))
             )
 
             titre_form = (
@@ -208,17 +228,17 @@ def ouvrir_dialogue_reglements_famille(
                     c_emetteur = ui.input(
                         "Émetteur (si différent)",
                         placeholder=lib_fam,
-                        value="" if est_creation else (reglement.get("emetteur") or ""),
+                        value="" if est_creation else (mouvement.get("emetteur") or ""),
                     ).classes("flex-1")
                     c_ref = ui.input(
                         "Référence (n° chèque, virement...)",
-                        value="" if est_creation else (reglement.get("reference") or ""),
+                        value="" if est_creation else (mouvement.get("reference") or ""),
                     ).classes("flex-1")
 
                 with ui.row().classes("w-full gap-3 mt-2 items-center"):
                     c_notes = ui.input(
                         "Notes (optionnel)",
-                        value="" if est_creation else (reglement.get("notes") or ""),
+                        value="" if est_creation else (mouvement.get("notes") or ""),
                     ).classes("flex-1")
                     c_encaisse = ui.checkbox(
                         "Encaissé", value=encaisse_defaut
@@ -238,17 +258,30 @@ def ouvrir_dialogue_reglements_famille(
                         ui.notify(str(exc), type="warning")
                         return
 
+                    montant_txt = (
+                        (c_montant.value or "")
+                        .strip()
+                        .replace("€", "")
+                        .replace(" ", "")
+                        .replace(",", ".")
+                    )
+                    if not montant_txt:
+                        ui.notify("Le montant est obligatoire.", type="warning")
+                        return
+
                     try:
                         if est_creation:
-                            creer_reglement(
-                                famille_id=famille_courante_id,
-                                saison_id=saison_id,
+                            creer_mouvement(
+                                sens=SENS_RECETTE,
+                                id_saison=int(saison_id),
                                 id_mode_reglement=c_mode.value,
-                                date_reglement=date_reg_val,
+                                montant=montant_txt,
+                                date_operation=date_reg_val,
+                                id_famille=famille_courante_id,
+                                id_banque=c_banque.value,
+                                id_categorie=categorie_inscription_id,
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
-                                montant=c_montant.value,
-                                id_banque=c_banque.value,
                                 emetteur=c_emetteur.value,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
@@ -256,15 +289,25 @@ def ouvrir_dialogue_reglements_famille(
                             ui.notify("Règlement ajouté", type="positive")
                         else:
                             nouvelle_famille_id = int(c_famille.value)
-                            modifier_reglement(
-                                reglement_id=reglement["id"],
-                                id_famille=nouvelle_famille_id,
+                            cat_id = (
+                                mouvement.get("id_categorie")
+                                if mouvement.get("id_categorie") is not None
+                                else categorie_inscription_id
+                            )
+                            modifier_mouvement(
+                                mouvement_id=mouvement["id"],
+                                sens=SENS_RECETTE,
+                                id_saison=int(saison_id),
                                 id_mode_reglement=c_mode.value,
-                                date_reglement=date_reg_val,
+                                montant=montant_txt,
+                                date_operation=date_reg_val,
+                                id_famille=nouvelle_famille_id,
+                                id_banque=c_banque.value,
+                                id_remise_cheque=mouvement.get("id_remise_cheque"),
+                                id_categorie=cat_id,
+                                libelle=mouvement.get("libelle"),
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
-                                montant=c_montant.value,
-                                id_banque=c_banque.value,
                                 emetteur=c_emetteur.value,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
@@ -281,7 +324,7 @@ def ouvrir_dialogue_reglements_famille(
                         _rafraichir_dialogue()
                         if on_change:
                             on_change()
-                    except ReglementErreur as exc:
+                    except MouvementErreur as exc:
                         ui.notify(str(exc), type="warning")
                     except Exception as exc:
                         ui.notify(f"Erreur base de données : {exc}", type="negative")
@@ -295,18 +338,18 @@ def ouvrir_dialogue_reglements_famille(
 
             dlg_form.open()
 
-        def _confirmer_suppression(reglement: dict) -> None:
+        def _confirmer_suppression(mouvement: dict) -> None:
             with ui.dialog() as dlg_sup, ui.card().classes("w-full max-w-sm p-4"):
                 ui.label("Supprimer le règlement").classes("text-base font-semibold mb-2")
-                montant_txt = _formater_eur(reglement.get("montant"))
-                date_txt = formater_date_fr(reglement.get("date_reglement"))
+                montant_txt = _formater_eur(mouvement.get("montant"))
+                date_txt = formater_date_fr(mouvement.get("date_operation"))
                 ui.label(
                     f"Supprimer le règlement de {montant_txt} du {date_txt} ?"
                 ).classes("text-sm text-gray-700")
 
                 def _supprimer() -> None:
                     try:
-                        supprimer_reglement(reglement["id"])
+                        supprimer_mouvement(mouvement["id"])
                         dlg_sup.close()
                         ui.notify("Règlement supprimé", type="positive")
                         _rafraichir_dialogue()
@@ -326,9 +369,21 @@ def ouvrir_dialogue_reglements_famille(
             conteneur_resume.clear()
             conteneur_liste.clear()
 
-            reglements = lister_reglements_famille(famille_courante_id, saison_id)
+            mouvements = lister_mouvements(
+                id_saison=int(saison_id),
+                id_famille=famille_courante_id,
+                sens=SENS_RECETTE,
+            )
+            mouvements = sorted(
+                mouvements,
+                key=lambda m: (
+                    m.get("date_encaissement") or m.get("date_operation") or date.min,
+                    int(m["id"]),
+                ),
+            )
+
             total_regle = sum(
-                (Decimal(str(r["montant"])) for r in reglements),
+                (Decimal(str(m["montant"])) for m in mouvements),
                 Decimal("0.00"),
             ).quantize(Decimal("0.01"))
             reste = (Decimal(str(total_apres_remises)) - total_regle).quantize(
@@ -362,21 +417,21 @@ def ouvrir_dialogue_reglements_famille(
                     ).props("dense")
 
             with conteneur_liste:
-                if not reglements:
+                if not mouvements:
                     ui.label(
                         "Aucun règlement enregistré pour cette famille sur la saison."
                     ).classes("text-sm text-gray-500 italic p-2")
                     return
 
-                for r in reglements:
-                    est_encaisse = bool(r.get("encaisse"))
-                    date_reg_str = formater_date_fr(r.get("date_reglement"))
+                for m in mouvements:
+                    est_encaisse = bool(m.get("encaisse"))
+                    date_reg_str = formater_date_fr(m.get("date_operation"))
                     date_enc_source = (
-                        r.get("date_encaissement") or r.get("date_reglement")
+                        m.get("date_encaissement") or m.get("date_operation")
                     )
                     date_enc_str = formater_date_fr(date_enc_source)
-                    emetteur_txt = (r.get("emetteur") or "").strip()
-                    banque_txt = (r.get("banque") or "").strip()
+                    emetteur_txt = (m.get("emetteur") or "").strip()
+                    banque_txt = (m.get("banque_nom") or "").strip()
 
                     with ui.card().classes(
                         "w-full p-2.5 bg-white border border-gray-200"
@@ -386,11 +441,11 @@ def ouvrir_dialogue_reglements_famille(
                         ):
                             with ui.column().classes("gap-0.5 min-w-0"):
                                 with ui.row().classes("items-center gap-2 flex-wrap"):
-                                    ui.label(_formater_eur(r["montant"])).classes(
+                                    ui.label(_formater_eur(m["montant"])).classes(
                                         "font-bold text-sm text-gray-900"
                                     )
                                     ui.badge(
-                                        r.get("mode_reglement") or "Règlement",
+                                        m.get("mode_reglement_libelle") or "Règlement",
                                         color="blue-grey",
                                     )
                                     ui.badge(
@@ -413,10 +468,10 @@ def ouvrir_dialogue_reglements_famille(
                                 ).classes("text-xs text-gray-600")
 
                                 details = []
-                                if r.get("reference"):
-                                    details.append(f"Réf. : {r['reference']}")
-                                if r.get("notes"):
-                                    details.append(f"Notes : {r['notes']}")
+                                if m.get("reference"):
+                                    details.append(f"Réf. : {m['reference']}")
+                                if m.get("notes"):
+                                    details.append(f"Notes : {m['notes']}")
                                 if details:
                                     ui.label(" • ".join(details)).classes(
                                         "text-xs text-gray-500 truncate"
@@ -425,14 +480,14 @@ def ouvrir_dialogue_reglements_famille(
                             with ui.row().classes("items-center gap-1 shrink-0"):
                                 ui.button(
                                     icon="edit",
-                                    on_click=lambda _e, item=r: _ouvrir_formulaire_reglement(
+                                    on_click=lambda _e, item=m: _ouvrir_formulaire_reglement(
                                         item
                                     ),
                                 ).props("flat round dense").tooltip("Modifier le règlement")
                                 ui.button(
                                     icon="delete",
                                     color="negative",
-                                    on_click=lambda _e, item=r: _confirmer_suppression(item),
+                                    on_click=lambda _e, item=m: _confirmer_suppression(item),
                                 ).props("flat round dense").tooltip("Supprimer le règlement")
 
         with ui.row().classes("w-full justify-end mt-4"):

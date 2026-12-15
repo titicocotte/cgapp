@@ -4,6 +4,7 @@ from pages.accueil import contenu_accueil
 from pages.configuration import contenu_configuration
 from pages.familles import contenu_familles
 from pages.inscriptions import contenu_inscriptions
+from pages.mouvements import contenu_mouvements
 from pages.remises_cheques import contenu_remises_cheques
 from pages.soldes_familles import contenu_soldes_familles
 
@@ -26,6 +27,12 @@ def page_familles():
 def page_inscriptions():
     with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
         contenu_inscriptions()
+
+
+@ui.page("/mouvements")
+def page_mouvements():
+    with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
+        contenu_mouvements()
 
 
 @ui.page("/remises_cheques")

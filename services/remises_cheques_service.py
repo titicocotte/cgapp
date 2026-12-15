@@ -1,5 +1,4 @@
 from datetime import date
-from decimal import Decimal
 import psycopg
 from db.connexion import get_connexion
 
@@ -16,43 +15,45 @@ def lister_cheques_disponibles(
         return []
 
     conditions = [
-        "r.id_saison = %s",
-        "r.id_remise_cheque IS NULL",
-        "r.encaisse = FALSE",
+        "m.sens = 1",
+        "m.id_famille IS NOT NULL",
+        "m.id_saison = %s",
+        "m.id_remise_cheque IS NULL",
+        "COALESCE(m.encaisse, FALSE) = FALSE",
         "lower(mr.libelle) LIKE '%%chèque%%'",
     ]
     params: list = [saison_id]
 
     if mois_yyyymm and mois_yyyymm != "tous":
         conditions.append(
-            "to_char(COALESCE(r.date_encaissement, r.date_reglement), 'YYYY-MM') = %s"
+            "to_char(COALESCE(m.date_encaissement, m.date_operation), 'YYYY-MM') = %s"
         )
         params.append(mois_yyyymm)
 
     where_clause = " AND ".join(conditions)
     sql = f"""
         SELECT
-            r.id,
-            r.id_famille,
+            m.id,
+            m.id_famille,
             f.nom AS famille_nom,
             f.prenom AS famille_prenom,
-            r.id_saison,
+            m.id_saison,
             mr.libelle AS mode_reglement,
-            r.id_banque,
+            m.id_banque,
             b.nom AS banque,
-            r.date_reglement,
-            COALESCE(r.date_encaissement, r.date_reglement) AS date_encaissement,
-            to_char(COALESCE(r.date_encaissement, r.date_reglement), 'YYYY-MM') AS mois_cle,
-            r.montant,
-            r.emetteur,
-            r.reference,
-            r.notes
-        FROM public.reglements r
-        JOIN public.modes_reglement mr ON mr.id = r.id_mode_reglement
-        JOIN public.familles f ON f.id = r.id_famille
-        LEFT JOIN public.banques b ON b.id = r.id_banque
+            m.date_operation AS date_reglement,
+            COALESCE(m.date_encaissement, m.date_operation) AS date_encaissement,
+            to_char(COALESCE(m.date_encaissement, m.date_operation), 'YYYY-MM') AS mois_cle,
+            m.montant,
+            m.emetteur,
+            m.reference,
+            m.notes
+        FROM public.mouvements m
+        JOIN public.modes_reglement mr ON mr.id = m.id_mode_reglement
+        JOIN public.familles f ON f.id = m.id_famille
+        LEFT JOIN public.banques b ON b.id = m.id_banque
         WHERE {where_clause}
-        ORDER BY COALESCE(r.date_encaissement, r.date_reglement) ASC, f.nom ASC, r.id ASC
+        ORDER BY COALESCE(m.date_encaissement, m.date_operation) ASC, f.nom ASC, m.id ASC
     """
     with get_connexion() as conn:
         with conn.cursor() as cur:
@@ -83,8 +84,8 @@ def creer_remise_cheques(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, id_saison, id_remise_cheque, encaisse
-                    FROM public.reglements
+                    SELECT id, id_saison, id_remise_cheque, encaisse, sens, id_famille
+                    FROM public.mouvements
                     WHERE id = ANY(%s)
                     """,
                     (ids_propres,),
@@ -92,9 +93,13 @@ def creer_remise_cheques(
                 lignes = cur.fetchall()
                 if len(lignes) != len(ids_propres):
                     raise RemiseChequesErreur(
-                        "Un ou plusieurs règlements sélectionnés sont introuvables."
+                        "Un ou plusieurs chèques sélectionnés sont introuvables."
                     )
                 for l in lignes:
+                    if int(l["sens"]) != 1 or l["id_famille"] is None:
+                        raise RemiseChequesErreur(
+                            "Seuls les règlements/chèques de familles peuvent être remis."
+                        )
                     if int(l["id_saison"]) != int(saison_id):
                         raise RemiseChequesErreur(
                             "Tous les chèques doivent appartenir à la saison sélectionnée."
@@ -102,6 +107,10 @@ def creer_remise_cheques(
                     if l["id_remise_cheque"] is not None:
                         raise RemiseChequesErreur(
                             "Un des chèques sélectionnés est déjà rattaché à une remise."
+                        )
+                    if bool(l["encaisse"]):
+                        raise RemiseChequesErreur(
+                            "Un des chèques sélectionnés est déjà encaissé."
                         )
 
                 cur.execute(
@@ -117,7 +126,7 @@ def creer_remise_cheques(
 
                 cur.execute(
                     """
-                    UPDATE public.reglements
+                    UPDATE public.mouvements
                     SET id_remise_cheque = %s
                     WHERE id = ANY(%s)
                     """,
@@ -170,10 +179,12 @@ def lister_remises_cheques(saison_id: int | None) -> list[dict]:
             rc.statut,
             rc.date_depot,
             rc.notes,
-            COUNT(r.id) AS nb_cheques,
-            COALESCE(SUM(r.montant), 0.00) AS montant_total
+            COUNT(m.id) AS nb_cheques,
+            COALESCE(SUM(m.montant), 0.00) AS montant_total
         FROM public.remises_cheques rc
-        LEFT JOIN public.reglements r ON r.id_remise_cheque = rc.id
+        LEFT JOIN public.mouvements m
+            ON m.id_remise_cheque = rc.id
+           AND m.sens = 1
         WHERE rc.id_saison = %s
         GROUP BY rc.id, rc.id_saison, rc.date_remise, rc.reference, rc.libelle, rc.statut, rc.date_depot, rc.notes
         ORDER BY rc.date_remise DESC, rc.id DESC
@@ -187,24 +198,25 @@ def lister_remises_cheques(saison_id: int | None) -> list[dict]:
 def lister_cheques_remise(remise_id: int) -> list[dict]:
     sql = """
         SELECT
-            r.id,
-            r.id_famille,
+            m.id,
+            m.id_famille,
             f.nom AS famille_nom,
             f.prenom AS famille_prenom,
-            r.id_banque,
+            m.id_banque,
             b.nom AS banque,
-            r.date_reglement,
-            COALESCE(r.date_encaissement, r.date_reglement) AS date_encaissement,
-            r.montant,
-            r.emetteur,
-            r.reference,
-            r.notes,
-            r.encaisse
-        FROM public.reglements r
-        JOIN public.familles f ON f.id = r.id_famille
-        LEFT JOIN public.banques b ON b.id = r.id_banque
-        WHERE r.id_remise_cheque = %s
-        ORDER BY COALESCE(r.date_encaissement, r.date_reglement) ASC, f.nom ASC, r.id ASC
+            m.date_operation AS date_reglement,
+            COALESCE(m.date_encaissement, m.date_operation) AS date_encaissement,
+            m.montant,
+            m.emetteur,
+            m.reference,
+            m.notes,
+            m.encaisse
+        FROM public.mouvements m
+        JOIN public.familles f ON f.id = m.id_famille
+        LEFT JOIN public.banques b ON b.id = m.id_banque
+        WHERE m.id_remise_cheque = %s
+          AND m.sens = 1
+        ORDER BY COALESCE(m.date_encaissement, m.date_operation) ASC, f.nom ASC, m.id ASC
     """
     with get_connexion() as conn:
         with conn.cursor() as cur:
@@ -232,11 +244,13 @@ def marquer_remise_deposee(
 
             cur.execute(
                 """
-                UPDATE public.reglements
-                SET encaisse = TRUE
+                UPDATE public.mouvements
+                SET encaisse = TRUE,
+                    date_encaissement = COALESCE(date_encaissement, %s)
                 WHERE id_remise_cheque = %s
+                  AND sens = 1
                 """,
-                (remise_id,),
+                (depot, remise_id),
             )
         conn.commit()
 
@@ -258,7 +272,7 @@ def retirer_cheque_de_remise(remise_id: int, reglement_id: int) -> None:
 
             cur.execute(
                 """
-                UPDATE public.reglements
+                UPDATE public.mouvements
                 SET id_remise_cheque = NULL
                 WHERE id = %s AND id_remise_cheque = %s
                 """,
@@ -284,7 +298,7 @@ def supprimer_remise_cheques(remise_id: int) -> None:
 
             cur.execute(
                 """
-                UPDATE public.reglements
+                UPDATE public.mouvements
                 SET id_remise_cheque = NULL
                 WHERE id_remise_cheque = %s
                 """,

@@ -72,3 +72,14 @@ def contenu_accueil():
                 icon="account_balance_wallet",
                 on_click=lambda: ui.navigate.to("/soldes_familles"),
             ).classes("mt-4")
+
+        with ui.card().classes("p-4"):
+            ui.label("Mouvements / Trésorerie").classes("text-lg font-semibold")
+            ui.label(
+                "Saisie, modification et suppression des recettes et dépenses."
+            ).classes("text-sm text-gray-600 mt-1")
+            ui.button(
+                "Gérer les mouvements",
+                icon="swap_horiz",
+                on_click=lambda: ui.navigate.to("/mouvements"),
+            ).classes("mt-4")

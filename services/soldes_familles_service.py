@@ -41,9 +41,14 @@ def lister_soldes_familles(
             SELECT
                 id_famille,
                 COALESCE(SUM(montant), 0.00) AS total_regle,
-                COALESCE(SUM(CASE WHEN encaisse = FALSE THEN montant ELSE 0.00 END), 0.00) AS en_attente_encaissement
-            FROM public.reglements
+                COALESCE(
+                    SUM(CASE WHEN COALESCE(encaisse, FALSE) = FALSE THEN montant ELSE 0.00 END),
+                    0.00
+                ) AS en_attente_encaissement
+            FROM public.mouvements
             WHERE id_saison = %s
+              AND sens = 1
+              AND id_famille IS NOT NULL
             GROUP BY id_famille
         ),
         bilan AS (
