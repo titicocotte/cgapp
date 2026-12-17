@@ -14,6 +14,7 @@ from services.mouvements_service import (
 )
 from services.reglements_service import lister_banques, lister_modes_reglement
 from services.saisons_service import lister_saisons
+from ui.theme_modules import afficher_en_tete_module
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
 
@@ -83,18 +84,7 @@ def contenu_mouvements() -> None:
     }
 
     with ui.column().classes("w-full max-w-5xl gap-2 mb-4"):
-        with ui.row().classes("w-full items-center justify-between gap-3"):
-            with ui.column().classes("gap-0"):
-                ui.label("Mouvements").classes("text-2xl font-bold text-slate-900")
-                ui.label(
-                    "Suivi des recettes et dépenses par saison, catégorie et mode de règlement"
-                ).classes("text-xs text-slate-500")
-
-            ui.button(
-                "Retour au tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+        afficher_en_tete_module("mouvements")
 
         with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 mt-1"):
             with ui.row().classes("items-center gap-2 flex-wrap"):

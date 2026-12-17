@@ -15,6 +15,7 @@ from services.remises_cheques_service import (
     supprimer_remise_cheques,
 )
 from services.saisons_service import lister_saisons
+from ui.theme_modules import afficher_en_tete_module
 from utils.dates_fr import formater_date_fr, parser_date_fr
 
 MOIS_FR = {
@@ -88,18 +89,7 @@ def contenu_remises_cheques() -> None:
     )
 
     with ui.column().classes("w-full max-w-5xl gap-2 mb-3"):
-        with ui.row().classes("w-full items-center justify-between gap-3"):
-            with ui.column().classes("gap-0"):
-                ui.label("Remises").classes("text-2xl font-bold text-slate-900")
-                ui.label(
-                    "Préparation des bordereaux et suivi des dépôts en banque"
-                ).classes("text-xs text-slate-500")
-
-            ui.button(
-                "Retour au tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+        afficher_en_tete_module("remises_cheques")
 
         with ui.row().classes("w-full items-end gap-3 flex-wrap mt-1"):
             select_saison = ui.select(

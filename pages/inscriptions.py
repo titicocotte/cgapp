@@ -5,6 +5,7 @@ from services.inscriptions_service import (
     compter_inscriptions_par_activite,
     lister_inscrits_activite,
 )
+from ui.theme_modules import afficher_en_tete_module
 
 
 def _formater_tarif_fr(montant: Decimal | float | int | None) -> str:
@@ -26,20 +27,9 @@ def contenu_inscriptions():
         "activite_nom": None,
     }
 
-    # En-tête harmonisé
+    # En-tête harmonisé avec bandeau coloré
     with ui.column().classes("w-full gap-2 mb-4"):
-        with ui.row().classes("w-full items-center justify-between gap-3"):
-            with ui.column().classes("gap-0"):
-                ui.label("Gestion des inscriptions aux activités").classes("text-2xl font-bold text-slate-900")
-                ui.label("Consultation des effectifs et listes des inscrits par activité").classes(
-                    "text-xs text-slate-500"
-                )
-
-            ui.button(
-                "Retour au tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+        afficher_en_tete_module("inscriptions")
 
         if options_saisons:
             with ui.row().classes("w-full items-end gap-3 flex-wrap mt-1"):

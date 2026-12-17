@@ -7,6 +7,7 @@ from services.adhesions_service import (
     lister_ids_adherents_saison,
 )
 from services.saisons_service import lister_saisons
+from ui.theme_modules import afficher_en_tete_module
 
 
 def _trouver_saison(saisons: list[dict], saison_id: int | None) -> dict | None:
@@ -39,20 +40,7 @@ def contenu_familles() -> None:
     }
 
     with ui.column().classes("w-full gap-2 mb-3"):
-        with ui.row().classes("w-full items-center justify-between gap-3"):
-            with ui.column().classes("gap-0"):
-                ui.label("Gestion des familles et des membres").classes(
-                    "text-2xl font-bold text-slate-900"
-                )
-                ui.label(
-                    "Fiches familles, adhérents, adhésions, inscriptions et bilans par saison"
-                ).classes("text-xs text-slate-500")
-
-            ui.button(
-                "Retour au tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+        afficher_en_tete_module("familles")
 
         with ui.row().classes("w-full items-end gap-3 flex-wrap mt-1"):
             if options_saisons:

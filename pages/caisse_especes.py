@@ -18,6 +18,7 @@ from services.caisse_especes_service import (
     supprimer_remise_especes,
 )
 from services.saisons_service import lister_saisons
+from ui.theme_modules import afficher_en_tete_module
 
 
 def _fmt_eur(val: Decimal | float | int | None) -> str:
@@ -64,22 +65,9 @@ def contenu_caisse_especes() -> None:
         "coupures": {val: 0 for _, val in COUPURES_EURO},
     }
 
-    # --- 1. En-tête harmonisé (sans cadre) & barre de saison / actions ---
+    # --- 1. Bandeau supérieur coloré & barre de saison / actions ---
     with ui.column().classes("w-full gap-2 mb-2"):
-        with ui.row().classes("w-full items-center justify-between gap-3"):
-            with ui.row().classes("items-center gap-3"):
-                ui.icon("savings", size="28px").classes("text-blue-800")
-                with ui.column().classes("gap-0"):
-                    ui.label("Caisse Espèces").classes("text-2xl font-bold text-slate-900")
-                    ui.label(
-                        "Suivi continu des espèces, reports de saison, remises banque et bordereaux PDF"
-                    ).classes("text-xs text-slate-500")
-
-            ui.button(
-                "Retour au tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+        afficher_en_tete_module("caisse_especes")
 
         with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 mt-1"):
             with ui.row().classes("items-center gap-2 flex-wrap"):

@@ -5,6 +5,7 @@ from nicegui import ui
 from pages.reglements_dialogue import ouvrir_dialogue_reglements_famille
 from services.saisons_service import lister_saisons
 from services.soldes_familles_service import lister_soldes_familles
+from ui.theme_modules import afficher_en_tete_module
 
 
 def _formater_eur(montant: Decimal | float | int | None) -> str:
@@ -32,19 +33,8 @@ def contenu_soldes_familles() -> None:
 
     lignes_courantes: list[dict] = []
 
-    with ui.column().classes("w-full max-w-5xl gap-1 mb-3"):
-        with ui.row().classes("w-full items-center justify-between gap-3"):
-            with ui.column().classes("gap-0"):
-                ui.label("Soldes Familles").classes("text-2xl font-bold text-slate-900")
-                ui.label(
-                    "État des sommes dues, règlements en attente et export CSV"
-                ).classes("text-xs text-slate-500")
-
-            ui.button(
-                "Retour au tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+    with ui.column().classes("w-full max-w-5xl gap-2 mb-3"):
+        afficher_en_tete_module("soldes_familles")
 
     if saison_defaut is None and not options_saisons:
         ui.label("Aucune saison configurée.").classes("text-gray-500 italic")
