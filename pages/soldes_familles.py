@@ -32,14 +32,14 @@ def contenu_soldes_familles() -> None:
 
     lignes_courantes: list[dict] = []
 
-    with ui.row().classes("w-full items-center justify-between mb-4"):
-        ui.label("Soldes Familles").classes("text-2xl font-bold")
-        with ui.row().classes("items-center gap-3"):
-            select_saison = ui.select(
-                options=options_saisons,
-                value=saison_defaut,
-                label="Saison",
-            ).classes("w-64")
+    with ui.column().classes("w-full max-w-5xl gap-1 mb-3"):
+        with ui.row().classes("w-full items-center justify-between gap-3"):
+            with ui.column().classes("gap-0"):
+                ui.label("Soldes Familles").classes("text-2xl font-bold text-slate-900")
+                ui.label(
+                    "État des sommes dues, règlements en attente et export CSV"
+                ).classes("text-xs text-slate-500")
+
             ui.button(
                 "Retour au tableau de bord",
                 icon="arrow_back",
@@ -54,10 +54,16 @@ def contenu_soldes_familles() -> None:
         "w-full max-w-5xl items-end justify-between gap-3 mb-4 flex-wrap"
     ):
         with ui.row().classes("items-end gap-3 flex-wrap"):
+            select_saison = ui.select(
+                options=options_saisons,
+                value=saison_defaut,
+                label="Saison",
+            ).classes("w-60")
+
             champ_recherche = ui.input(
                 "Recherche (nom, tél., email)",
                 placeholder="Ex. Dupont...",
-            ).classes("w-60")
+            ).classes("w-56")
 
             select_filtre = ui.select(
                 options={
@@ -68,7 +74,7 @@ def contenu_soldes_familles() -> None:
                 },
                 value="a_regler",
                 label="Affichage",
-            ).classes("w-60")
+            ).classes("w-56")
 
         def _exporter_csv() -> None:
             if not lignes_courantes:

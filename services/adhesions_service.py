@@ -1,32 +1,11 @@
 from decimal import Decimal, InvalidOperation
 from psycopg.rows import dict_row
 from db.connexion import get_connexion
+from services.saisons_service import lister_saisons
 
 
 class AdhesionErreur(Exception):
     """Erreur métier liée aux adhésions."""
-
-
-def _formater_libelle_saison(row: dict) -> str:
-    for cle in ("libelle", "nom", "titre", "annee"):
-        val = row.get(cle)
-        if val is not None and str(val).strip():
-            return str(val).strip()
-    return f"Saison #{row['id']}"
-
-
-def lister_saisons() -> list[dict]:
-    with get_connexion() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT * FROM public.saisons ORDER BY id DESC")
-            rows = cur.fetchall()
-
-    saisons: list[dict] = []
-    for r in rows:
-        item = dict(r)
-        item["libelle_affichage"] = _formater_libelle_saison(item)
-        saisons.append(item)
-    return saisons
 
 
 def get_saison_courante(saisons: list[dict] | None = None) -> dict | None:
@@ -58,6 +37,7 @@ def lister_ids_adherents_saison(saison_id: int | None) -> set[int]:
             )
             rows = cur.fetchall()
     return {int(r["id_membre"]) for r in rows if r.get("id_membre") is not None}
+
 
 def get_adhesion_membre(membre_id: int, saison_id: int) -> dict | None:
     with get_connexion() as conn:

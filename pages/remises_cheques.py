@@ -87,24 +87,31 @@ def contenu_remises_cheques() -> None:
         else (int(modes[0]["id"]) if modes else None)
     )
 
-    with ui.row().classes("w-full items-center justify-between mb-4 flex-wrap gap-3"):
-        ui.label("Remises").classes("text-2xl font-bold")
-        with ui.row().classes("items-center gap-3 flex-wrap"):
-            select_mode = ui.select(
-                options=options_modes,
-                value=mode_defaut,
-                label="Mode de règlement",
-            ).classes("w-56")
-            select_saison = ui.select(
-                options=options_saisons,
-                value=saison_defaut,
-                label="Saison",
-            ).classes("w-64")
+    with ui.column().classes("w-full max-w-5xl gap-2 mb-3"):
+        with ui.row().classes("w-full items-center justify-between gap-3"):
+            with ui.column().classes("gap-0"):
+                ui.label("Remises").classes("text-2xl font-bold text-slate-900")
+                ui.label(
+                    "Préparation des bordereaux et suivi des dépôts en banque"
+                ).classes("text-xs text-slate-500")
+
             ui.button(
                 "Retour au tableau de bord",
                 icon="arrow_back",
                 on_click=lambda: ui.navigate.to("/"),
             ).props("flat")
+
+        with ui.row().classes("w-full items-end gap-3 flex-wrap mt-1"):
+            select_saison = ui.select(
+                options=options_saisons,
+                value=saison_defaut,
+                label="Saison",
+            ).classes("w-64")
+            select_mode = ui.select(
+                options=options_modes,
+                value=mode_defaut,
+                label="Mode de règlement",
+            ).classes("w-56")
 
     if saison_defaut is None and not options_saisons:
         ui.label("Aucune saison configurée.").classes("text-gray-500 italic")

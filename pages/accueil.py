@@ -63,6 +63,17 @@ def contenu_accueil():
             ).classes("mt-4")
 
         with ui.card().classes("p-4"):
+            ui.label("Caisse espèces").classes("text-lg font-semibold")
+            ui.label(
+                "Suivi du solde en caisse, comptage billets/pièces et bordereaux PDF."
+            ).classes("text-sm text-gray-600 mt-1")
+            ui.button(
+                "Ouvrir la caisse espèces",
+                icon="savings",
+                on_click=lambda: ui.navigate.to("/caisse_especes"),
+            ).classes("mt-4")
+
+        with ui.card().classes("p-4"):
             ui.label("Soldes Familles").classes("text-lg font-semibold")
             ui.label(
                 "État des sommes dues, règlements en attente et export CSV."

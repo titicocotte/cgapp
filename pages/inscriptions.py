@@ -26,26 +26,28 @@ def contenu_inscriptions():
         "activite_nom": None,
     }
 
-    # En-tête
-    with ui.row().classes("w-full items-center justify-between mb-4 flex-wrap gap-2"):
-        with ui.column().classes("gap-0"):
-            ui.label("Gestion des inscriptions aux activités").classes("text-2xl font-bold")
-            ui.label("Consultation des effectifs et listes des inscrits par activité").classes(
-                "text-sm text-gray-500"
-            )
+    # En-tête harmonisé
+    with ui.column().classes("w-full gap-2 mb-4"):
+        with ui.row().classes("w-full items-center justify-between gap-3"):
+            with ui.column().classes("gap-0"):
+                ui.label("Gestion des inscriptions aux activités").classes("text-2xl font-bold text-slate-900")
+                ui.label("Consultation des effectifs et listes des inscrits par activité").classes(
+                    "text-xs text-slate-500"
+                )
 
-        with ui.row().classes("items-center gap-3"):
-            if options_saisons:
+            ui.button(
+                "Retour au tableau de bord",
+                icon="arrow_back",
+                on_click=lambda: ui.navigate.to("/"),
+            ).props("flat")
+
+        if options_saisons:
+            with ui.row().classes("w-full items-end gap-3 flex-wrap mt-1"):
                 select_saison = ui.select(
                     options=options_saisons,
                     value=etat["saison_id"],
                     label="Saison",
-                ).classes("w-56")
-            ui.button(
-                "Tableau de bord",
-                icon="arrow_back",
-                on_click=lambda: ui.navigate.to("/"),
-            ).props("flat")
+                ).classes("w-64")
 
     # Conteneur principal 2 colonnes
     with ui.row().classes("w-full items-start gap-4 no-wrap"):

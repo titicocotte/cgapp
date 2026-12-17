@@ -76,21 +76,29 @@ class ZoneFamilleDetail:
         self,
         conteneur: ui.element,
         etat: dict,
-        saison_courante_id: int | None,
-        libelle_saison_courante: str | None,
         on_select_membre: Callable[[int], None],
         on_membre_change: Callable[[dict | None, dict | None], None],
         on_structure_change: Callable[[], None],
     ) -> None:
         self.conteneur = conteneur
         self.etat = etat
-        self.saison_courante_id = saison_courante_id
-        self.libelle_saison_courante = libelle_saison_courante
         self.on_select_membre = on_select_membre
         self.on_membre_change = on_membre_change
         self.on_structure_change = on_structure_change
         self.puces_membres_ui: dict[int, ui.element] = {}
         self.conteneur_total: ui.element | None = None
+
+    @property
+    def saison_id(self) -> int | None:
+        val = self.etat.get("saison_id")
+        return int(val) if val is not None else None
+
+    @property
+    def libelle_saison(self) -> str | None:
+        saison = self.etat.get("saison_courante")
+        if not saison:
+            return None
+        return saison.get("libelle_affichage") or f"{saison.get('code', '')} — {saison.get('nom', '')}".strip(" —")
 
     def maj_style_puce_membre(self, membre_id: int) -> None:
         if membre_id not in self.puces_membres_ui:
@@ -106,14 +114,17 @@ class ZoneFamilleDetail:
         if self.conteneur_total is None or not famille:
             return
 
+        sid = self.saison_id
+        lib_saison = self.libelle_saison
+
         self.conteneur_total.clear()
-        bilan = get_bilan_financier_famille(famille["id"], self.saison_courante_id)
+        bilan = get_bilan_financier_famille(famille["id"], sid)
         total_apres_remises = Decimal(str(bilan["total_general"])).quantize(
             Decimal("0.01")
         )
-        if self.saison_courante_id is not None:
+        if sid is not None:
             synthese_reglements = calculer_synthese_mouvements(
-                id_saison=int(self.saison_courante_id),
+                id_saison=sid,
                 id_famille=int(famille["id"]),
             )
             total_regle = Decimal(
@@ -125,13 +136,13 @@ class ZoneFamilleDetail:
         est_solde = reste_a_payer <= Decimal("0.00")
 
         with self.conteneur_total:
-            if self.saison_courante_id is None:
-                ui.label("Aucune saison courante configurée.").classes(
+            if sid is None:
+                ui.label("Aucune saison sélectionnée.").classes(
                     "text-sm text-gray-500 italic"
                 )
                 ajouter_bouton_gestion_remises(
                     famille["id"],
-                    self.saison_courante_id,
+                    sid,
                     on_change=self.on_structure_change,
                 )
                 return
@@ -141,8 +152,8 @@ class ZoneFamilleDetail:
             ):
                 with ui.row().classes("w-full items-center justify-between"):
                     titre_bilan = (
-                        f"Total après remises ({self.libelle_saison_courante})"
-                        if self.libelle_saison_courante
+                        f"Total après remises ({lib_saison})"
+                        if lib_saison
                         else "Total après remises (saison)"
                     )
                     ui.label(titre_bilan).classes("text-sm font-semibold text-blue-900")
@@ -190,7 +201,7 @@ class ZoneFamilleDetail:
                 ):
                     ajouter_bouton_gestion_remises(
                         famille["id"],
-                        self.saison_courante_id,
+                        sid,
                         on_change=self.on_structure_change,
                     )
                     ui.button(
@@ -198,8 +209,8 @@ class ZoneFamilleDetail:
                         icon="payments",
                         on_click=lambda: ouvrir_dialogue_reglements_famille(
                             famille=famille,
-                            saison_id=self.saison_courante_id,
-                            libelle_saison=self.libelle_saison_courante,
+                            saison_id=sid,
+                            libelle_saison=lib_saison,
                             total_apres_remises=total_apres_remises,
                             on_change=self.rafraichir_total_famille,
                         ),

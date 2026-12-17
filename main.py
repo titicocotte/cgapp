@@ -1,6 +1,7 @@
 from nicegui import app, ui
 from db.connexion import close_pool
 from pages.accueil import contenu_accueil
+from pages.caisse_especes import contenu_caisse_especes
 from pages.configuration import contenu_configuration
 from pages.familles import contenu_familles
 from pages.inscriptions import contenu_inscriptions
@@ -39,6 +40,12 @@ def page_mouvements():
 def page_remises_cheques():
     with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
         contenu_remises_cheques()
+
+
+@ui.page("/caisse_especes")
+def page_caisse_especes():
+    with ui.column().classes("w-full max-w-6xl mx-auto p-6"):
+        contenu_caisse_especes()
 
 
 @ui.page("/soldes_familles")

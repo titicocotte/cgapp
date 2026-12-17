@@ -82,24 +82,32 @@ def contenu_mouvements() -> None:
         **{str(fid): lib for fid, lib in options_familles.items()},
     }
 
-    with ui.row().classes("w-full items-center justify-between mb-4"):
-        ui.label("Mouvements").classes("text-2xl font-bold")
-        with ui.row().classes("items-center gap-3"):
-            select_saison = ui.select(
-                options=options_saisons,
-                value=saison_defaut,
-                label="Saison",
-            ).classes("w-64")
-            ui.button(
-                "Nouveau mouvement",
-                icon="add",
-                on_click=lambda: _ouvrir_formulaire_mouvement(None),
-            )
+    with ui.column().classes("w-full max-w-5xl gap-2 mb-4"):
+        with ui.row().classes("w-full items-center justify-between gap-3"):
+            with ui.column().classes("gap-0"):
+                ui.label("Mouvements").classes("text-2xl font-bold text-slate-900")
+                ui.label(
+                    "Suivi des recettes et dépenses par saison, catégorie et mode de règlement"
+                ).classes("text-xs text-slate-500")
+
             ui.button(
                 "Retour au tableau de bord",
                 icon="arrow_back",
                 on_click=lambda: ui.navigate.to("/"),
             ).props("flat")
+
+        with ui.row().classes("w-full items-center justify-between flex-wrap gap-2 mt-1"):
+            with ui.row().classes("items-center gap-2 flex-wrap"):
+                select_saison = ui.select(
+                    options=options_saisons,
+                    value=saison_defaut,
+                    label="Saison",
+                ).classes("w-64")
+                ui.button(
+                    "Nouveau mouvement",
+                    icon="add",
+                    on_click=lambda: _ouvrir_formulaire_mouvement(None),
+                )
 
     if saison_defaut is None and not options_saisons:
         ui.label("Aucune saison configurée.").classes("text-gray-500 italic")

@@ -38,7 +38,6 @@ class ZoneMembreDetail:
         self,
         conteneur: ui.element,
         etat: dict,
-        saison_courante: dict | None,
         on_edit_membre: Callable[[dict, dict], None],
         on_delete_membre: Callable[[dict], None],
         on_adhesion_change: Callable[[int, dict], None],
@@ -47,16 +46,27 @@ class ZoneMembreDetail:
     ) -> None:
         self.conteneur = conteneur
         self.etat = etat
-        self.saison_courante = saison_courante
-        self.saison_courante_id = saison_courante["id"] if saison_courante else None
-        self.libelle_saison_courante = (
-            saison_courante["libelle_affichage"] if saison_courante else None
-        )
         self.on_edit_membre = on_edit_membre
         self.on_delete_membre = on_delete_membre
         self.on_adhesion_change = on_adhesion_change
         self.on_finances_change = on_finances_change
         self.on_structure_change = on_structure_change
+
+    @property
+    def saison_courante(self) -> dict | None:
+        return self.etat.get("saison_courante")
+
+    @property
+    def saison_id(self) -> int | None:
+        val = self.etat.get("saison_id")
+        return int(val) if val is not None else None
+
+    @property
+    def libelle_saison(self) -> str | None:
+        saison = self.saison_courante
+        if not saison:
+            return None
+        return saison.get("libelle_affichage") or f"{saison.get('code', '')} — {saison.get('nom', '')}".strip(" —")
 
     def ouvrir_dialogue_nouvelle_famille_membre(
         self, famille: dict, membre: dict
@@ -174,20 +184,22 @@ class ZoneMembreDetail:
     def ouvrir_dialogue_adhesion(
         self, famille: dict, membre: dict, adhesion: dict | None
     ) -> None:
-        if self.saison_courante_id is None:
-            ui.notify("Aucune saison courante configurée.", type="warning")
+        sid = self.saison_id
+        saison = self.saison_courante
+        lib_saison = self.libelle_saison
+
+        if sid is None:
+            ui.notify("Aucune saison sélectionnée.", type="warning")
             return
 
         est_creation = adhesion is None
         nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
         titre = (
-            f"Créer l'adhésion ({self.libelle_saison_courante}) — {nom_complet}"
+            f"Créer l'adhésion ({lib_saison}) — {nom_complet}"
             if est_creation
-            else f"Modifier l'adhésion ({self.libelle_saison_courante}) — {nom_complet}"
+            else f"Modifier l'adhésion ({lib_saison}) — {nom_complet}"
         )
-        tarif_saison = (
-            self.saison_courante.get("tarif") if self.saison_courante else None
-        )
+        tarif_saison = saison.get("tarif") if saison else None
         tarif_initial = (
             f"{Decimal(str(tarif_saison)).quantize(Decimal('0.01'))}"
             if (est_creation and tarif_saison is not None)
@@ -218,7 +230,7 @@ class ZoneMembreDetail:
                     enregistrer_adhesion(
                         adhesion_id=None if est_creation else adhesion["id"],
                         membre_id=membre["id"],
-                        saison_id=self.saison_courante_id,
+                        saison_id=sid,
                         b_certificat=bool(a_certificat.value),
                         tarif_applique=a_tarif.value or "0.00",
                     )
@@ -244,11 +256,12 @@ class ZoneMembreDetail:
         self, famille: dict, membre: dict, adhesion: dict
     ) -> None:
         nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
+        lib_saison = self.libelle_saison or "saison sélectionnée"
 
         with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
             ui.label("Retirer l'adhésion").classes("text-lg font-semibold mb-2")
             ui.label(
-                f"Retirer l'adhésion de {nom_complet} ({self.libelle_saison_courante or 'saison courante'}) ?"
+                f"Retirer l'adhésion de {nom_complet} ({lib_saison}) ?"
             ).classes("text-sm text-gray-700")
 
             def _confirmer() -> None:
@@ -269,12 +282,13 @@ class ZoneMembreDetail:
         dlg.open()
 
     def ouvrir_dialogue_ajouter_inscription(self, famille: dict, membre: dict) -> None:
-        if self.saison_courante_id is None:
-            ui.notify("Aucune saison courante configurée.", type="warning")
+        sid = self.saison_id
+        if sid is None:
+            ui.notify("Aucune saison sélectionnée.", type="warning")
             return
 
         activites_dispos = lister_activites_disponibles_pour_inscription(
-            membre["id"], self.saison_courante_id
+            membre["id"], sid
         )
         if not activites_dispos:
             ui.notify(
@@ -331,7 +345,7 @@ class ZoneMembreDetail:
                     inscrire_membre(
                         membre_id=membre["id"],
                         id_activite=sel_activite.value,
-                        id_saison=self.saison_courante_id,
+                        id_saison=sid,
                         tarif_applique=champ_tarif.value or "0.00",
                         notes=champ_notes.value,
                     )
@@ -427,6 +441,9 @@ class ZoneMembreDetail:
                     "Sélectionnez un membre pour afficher sa fiche, son adhésion et ses inscriptions."
                 ).classes("text-sm text-gray-500 italic")
                 return
+
+            sid = self.saison_id
+            lib_saison = self.libelle_saison
 
             # --- 1. IDENTITÉ & COORDONNÉES ---
             with ui.row().classes("w-full items-start justify-between gap-2"):
@@ -525,8 +542,8 @@ class ZoneMembreDetail:
             ui.separator().classes("my-4")
 
             adhesion = (
-                get_adhesion_membre(membre["id"], self.saison_courante_id)
-                if self.saison_courante_id is not None
+                get_adhesion_membre(membre["id"], sid)
+                if sid is not None
                 else None
             )
 
@@ -535,8 +552,8 @@ class ZoneMembreDetail:
             ):
                 with ui.row().classes("items-center gap-2"):
                     titre_adh = (
-                        f"Adhésion ({self.libelle_saison_courante})"
-                        if self.libelle_saison_courante
+                        f"Adhésion ({lib_saison})"
+                        if lib_saison
                         else "Adhésion"
                     )
                     ui.label(titre_adh).classes("text-base font-semibold")
@@ -570,13 +587,13 @@ class ZoneMembreDetail:
                             ),
                         ).props("flat round dense").tooltip("Retirer l'adhésion")
 
-            if self.saison_courante_id is None:
-                ui.label("Aucune saison courante configurée dans la base.").classes(
+            if sid is None:
+                ui.label("Aucune saison sélectionnée.").classes(
                     "text-sm text-gray-500 italic mt-1"
                 )
             elif adhesion is None:
                 ui.label(
-                    "Aucune adhésion enregistrée pour ce membre sur la saison courante."
+                    "Aucune adhésion enregistrée pour ce membre sur cette saison."
                 ).classes("text-sm text-gray-500 italic mt-1")
             else:
                 cert_txt = (
@@ -593,8 +610,8 @@ class ZoneMembreDetail:
             ui.separator().classes("my-4")
 
             inscriptions = (
-                lister_inscriptions_membre(membre["id"], self.saison_courante_id)
-                if self.saison_courante_id is not None
+                lister_inscriptions_membre(membre["id"], sid)
+                if sid is not None
                 else []
             )
             total_activites = sum(
@@ -620,8 +637,8 @@ class ZoneMembreDetail:
                     ),
                 ).props("dense outline")
 
-            if self.saison_courante_id is None:
-                ui.label("Aucune saison courante configurée.").classes(
+            if sid is None:
+                ui.label("Aucune saison sélectionnée.").classes(
                     "text-sm text-gray-500 italic mt-1"
                 )
             elif not inscriptions:
@@ -683,7 +700,7 @@ class ZoneMembreDetail:
 
             # --- 4. REMISES DU MEMBRE & SYNTHÈSE FINANCIÈRE ---
             total_remises_membre = get_total_remises_membre(
-                famille["id"], membre["id"], self.saison_courante_id
+                famille["id"], membre["id"], sid
             )
             tarif_adh = (
                 Decimal(str(adhesion["tarif_applique"]))
