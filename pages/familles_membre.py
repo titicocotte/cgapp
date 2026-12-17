@@ -8,6 +8,10 @@ from services.adhesions_service import (
     get_adhesion_membre,
     supprimer_adhesion,
 )
+from services.familles_service import (
+    FamilleErreur,
+    detacher_membre_vers_nouvelle_famille,
+)
 from services.inscriptions_service import (
     InscriptionErreur,
     inscrire_membre,
@@ -39,6 +43,7 @@ class ZoneMembreDetail:
         on_delete_membre: Callable[[dict], None],
         on_adhesion_change: Callable[[int, dict], None],
         on_finances_change: Callable[[dict], None],
+        on_structure_change: Callable[[], None] | None = None,
     ) -> None:
         self.conteneur = conteneur
         self.etat = etat
@@ -51,6 +56,120 @@ class ZoneMembreDetail:
         self.on_delete_membre = on_delete_membre
         self.on_adhesion_change = on_adhesion_change
         self.on_finances_change = on_finances_change
+        self.on_structure_change = on_structure_change
+
+    def ouvrir_dialogue_nouvelle_famille_membre(
+        self, famille: dict, membre: dict
+    ) -> None:
+        nom_complet = f"{membre.get('prenom', '')} {membre.get('nom', '')}".strip()
+        fam_actuelle_lib = famille.get("libelle") or famille.get("nom") or ""
+
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-lg p-4"):
+            ui.label(f"Créer sa propre famille — {nom_complet}").classes(
+                "text-lg font-semibold mb-1"
+            )
+            ui.label(
+                f"Actuellement rattaché(e) à : {fam_actuelle_lib}. "
+                "Son profil, son adhésion et ses inscriptions sont conservés."
+            ).classes("text-xs text-gray-600 mb-3")
+
+            with ui.row().classes("w-full gap-3"):
+                f_civilite = ui.select(
+                    options={
+                        "": "Non précisé",
+                        "M.": "M.",
+                        "Mme": "Mme",
+                        "Famille": "Famille",
+                    },
+                    value=membre.get("civilite") or "",
+                    label="Civilité",
+                ).classes("w-36")
+                f_nom = ui.input(
+                    "Nom *",
+                    value=membre.get("nom") or "",
+                ).classes("flex-1")
+                f_prenom = ui.input(
+                    "Prénom",
+                    value=membre.get("prenom") or "",
+                ).classes("flex-1")
+
+            f_adresse = ui.input(
+                "Nouvelle adresse",
+                value="",
+            ).classes("w-full mt-2")
+
+            f_complement = ui.input(
+                "Complément d'adresse",
+                value="",
+            ).classes("w-full mt-2")
+
+            with ui.row().classes("w-full gap-3 mt-2"):
+                f_cp = ui.input(
+                    "Code postal",
+                    value="",
+                ).classes("w-1/3")
+                f_ville = ui.input(
+                    "Ville",
+                    value="",
+                ).classes("flex-1")
+
+            with ui.row().classes("w-full gap-3 mt-2"):
+                f_tel = ui.input(
+                    "Téléphone",
+                    value=membre.get("telephone_1") or "",
+                ).classes("flex-1")
+                f_email = ui.input(
+                    "Email",
+                    value=membre.get("email") or "",
+                ).classes("flex-1")
+
+            f_notes = (
+                ui.textarea(
+                    "Notes",
+                    value="",
+                )
+                .props("rows=2")
+                .classes("w-full mt-2")
+            )
+
+            def _enregistrer() -> None:
+                nom_net = (f_nom.value or "").strip()
+                if not nom_net:
+                    ui.notify("Le nom est obligatoire.", type="warning")
+                    return
+                try:
+                    nouvelle_famille_id = detacher_membre_vers_nouvelle_famille(
+                        membre_id=int(membre["id"]),
+                        nom_famille=nom_net,
+                        civilite_famille=f_civilite.value or None,
+                        prenom_famille=f_prenom.value,
+                        adresse=f_adresse.value,
+                        complement_adresse=f_complement.value,
+                        code_postal=f_cp.value,
+                        ville=f_ville.value,
+                        telephone=f_tel.value,
+                        email=f_email.value,
+                        notes_famille=f_notes.value,
+                    )
+                    self.etat["famille_id"] = nouvelle_famille_id
+                    self.etat["membre_id"] = int(membre["id"])
+                    dlg.close()
+                    ui.notify(
+                        f"Nouvelle famille créée et rattachée à {nom_complet}",
+                        type="positive",
+                    )
+                    if self.on_structure_change:
+                        self.on_structure_change()
+                except FamilleErreur as exc:
+                    ui.notify(str(exc), type="warning")
+                except Exception as exc:
+                    ui.notify(f"Erreur base de données : {exc}", type="negative")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-4"):
+                ui.button("Annuler", on_click=dlg.close).props("flat")
+                ui.button("Créer la famille", on_click=_enregistrer)
+
+        dlg.open()
 
     def ouvrir_dialogue_adhesion(
         self, famille: dict, membre: dict, adhesion: dict | None
@@ -310,8 +429,8 @@ class ZoneMembreDetail:
                 return
 
             # --- 1. IDENTITÉ & COORDONNÉES ---
-            with ui.row().classes("w-full items-start justify-between gap-4"):
-                with ui.column().classes("gap-1"):
+            with ui.row().classes("w-full items-start justify-between gap-2"):
+                with ui.column().classes("gap-1 min-w-0 flex-1"):
                     identite = " ".join(
                         p
                         for p in (
@@ -322,7 +441,7 @@ class ZoneMembreDetail:
                         if p
                     )
                     with ui.row().classes("items-center gap-2"):
-                        ui.icon("badge", color="secondary").classes("text-xl")
+                        ui.icon("badge", color="secondary").classes("text-xl shrink-0")
                         ui.label(identite).classes("text-lg font-bold")
 
                     if membre.get("date_naissance"):
@@ -332,9 +451,18 @@ class ZoneMembreDetail:
                             "text-sm text-gray-700"
                         )
 
-                with ui.row().classes("items-center gap-1"):
+                with ui.row().classes("items-center gap-1 shrink-0"):
                     ui.button(
-                        "Modifier membre",
+                        "Sa propre famille",
+                        icon="home",
+                        on_click=lambda: self.ouvrir_dialogue_nouvelle_famille_membre(
+                            famille, membre
+                        ),
+                    ).props("dense outline").tooltip(
+                        "Créer une nouvelle famille pour ce membre"
+                    )
+                    ui.button(
+                        "Modifier",
                         icon="edit",
                         on_click=lambda: self.on_edit_membre(famille, membre),
                     ).props("dense flat")

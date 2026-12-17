@@ -102,7 +102,7 @@ def contenu_familles() -> None:
         on_delete_membre=zone_detail.ouvrir_suppression_membre,
         on_adhesion_change=on_adhesion_change,
         on_finances_change=on_finances_change,
+        on_structure_change=rafraichir_tout,
     )
 
     rafraichir_tout()
-    

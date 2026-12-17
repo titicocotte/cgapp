@@ -92,7 +92,7 @@ def lister_soldes_familles(
         )
         SELECT *
         FROM bilan
-        ORDER BY reste_a_regler DESC, nom ASC, prenom ASC, famille_id ASC
+        ORDER BY LOWER(nom) ASC NULLS LAST, LOWER(prenom) ASC NULLS LAST, famille_id ASC
     """
 
     with get_connexion() as conn:

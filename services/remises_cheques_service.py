@@ -4,25 +4,26 @@ from db.connexion import get_connexion
 
 
 class RemiseChequesErreur(Exception):
-    """Erreur métier liée aux bordereaux de remises de chèques."""
+    """Erreur métier liée aux bordereaux de remises."""
 
 
 def lister_cheques_disponibles(
     saison_id: int | None,
+    mode_reglement_id: int | None,
     mois_yyyymm: str | None = None,
 ) -> list[dict]:
-    if saison_id is None:
+    if saison_id is None or mode_reglement_id is None:
         return []
 
     conditions = [
         "m.sens = 1",
         "m.id_famille IS NOT NULL",
         "m.id_saison = %s",
+        "m.id_mode_reglement = %s",
         "m.id_remise_cheque IS NULL",
         "COALESCE(m.encaisse, FALSE) = FALSE",
-        "lower(mr.libelle) LIKE '%%chèque%%'",
     ]
-    params: list = [saison_id]
+    params: list = [saison_id, int(mode_reglement_id)]
 
     if mois_yyyymm and mois_yyyymm != "tous":
         conditions.append(
@@ -38,6 +39,7 @@ def lister_cheques_disponibles(
             f.nom AS famille_nom,
             f.prenom AS famille_prenom,
             m.id_saison,
+            m.id_mode_reglement,
             mr.libelle AS mode_reglement,
             m.id_banque,
             b.nom AS banque,
@@ -63,6 +65,7 @@ def lister_cheques_disponibles(
 
 def creer_remise_cheques(
     saison_id: int,
+    mode_reglement_id: int,
     reglement_ids: list[int],
     date_remise: date,
     reference: str | None = None,
@@ -72,7 +75,7 @@ def creer_remise_cheques(
     ids_propres = [int(rid) for rid in (reglement_ids or [])]
     if not ids_propres:
         raise RemiseChequesErreur(
-            "Sélectionnez au moins un chèque pour créer la remise."
+            "Sélectionnez au moins un règlement pour créer la remise."
         )
 
     ref_net = (reference or "").strip() or None
@@ -84,7 +87,14 @@ def creer_remise_cheques(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, id_saison, id_remise_cheque, encaisse, sens, id_famille
+                    SELECT
+                        id,
+                        id_saison,
+                        id_mode_reglement,
+                        id_remise_cheque,
+                        encaisse,
+                        sens,
+                        id_famille
                     FROM public.mouvements
                     WHERE id = ANY(%s)
                     """,
@@ -93,34 +103,45 @@ def creer_remise_cheques(
                 lignes = cur.fetchall()
                 if len(lignes) != len(ids_propres):
                     raise RemiseChequesErreur(
-                        "Un ou plusieurs chèques sélectionnés sont introuvables."
+                        "Un ou plusieurs règlements sélectionnés sont introuvables."
                     )
                 for l in lignes:
                     if int(l["sens"]) != 1 or l["id_famille"] is None:
                         raise RemiseChequesErreur(
-                            "Seuls les règlements/chèques de familles peuvent être remis."
+                            "Seuls les règlements de familles peuvent être remis."
                         )
                     if int(l["id_saison"]) != int(saison_id):
                         raise RemiseChequesErreur(
-                            "Tous les chèques doivent appartenir à la saison sélectionnée."
+                            "Tous les règlements doivent appartenir à la saison sélectionnée."
+                        )
+                    if int(l["id_mode_reglement"]) != int(mode_reglement_id):
+                        raise RemiseChequesErreur(
+                            "Tous les règlements doivent correspondre au mode de règlement sélectionné."
                         )
                     if l["id_remise_cheque"] is not None:
                         raise RemiseChequesErreur(
-                            "Un des chèques sélectionnés est déjà rattaché à une remise."
+                            "Un des règlements sélectionnés est déjà rattaché à une remise."
                         )
                     if bool(l["encaisse"]):
                         raise RemiseChequesErreur(
-                            "Un des chèques sélectionnés est déjà encaissé."
+                            "Un des règlements sélectionnés est déjà encaissé."
                         )
 
                 cur.execute(
                     """
                     INSERT INTO public.remises_cheques
-                        (id_saison, date_remise, reference, libelle, statut, notes)
-                    VALUES (%s, %s, %s, %s, 'brouillon', %s)
+                        (id_saison, id_mode_reglement, date_remise, reference, libelle, statut, notes)
+                    VALUES (%s, %s, %s, %s, %s, 'brouillon', %s)
                     RETURNING id
                     """,
-                    (saison_id, date_remise, ref_net, lib_net, notes_net),
+                    (
+                        saison_id,
+                        int(mode_reglement_id),
+                        date_remise,
+                        ref_net,
+                        lib_net,
+                        notes_net,
+                    ),
                 )
                 remise_id = int(cur.fetchone()["id"])
 
@@ -135,7 +156,9 @@ def creer_remise_cheques(
             conn.commit()
         return remise_id
     except psycopg.errors.ForeignKeyViolation as exc:
-        raise RemiseChequesErreur("Saison ou règlement invalide.") from exc
+        raise RemiseChequesErreur(
+            "Saison, mode de règlement ou règlement invalide."
+        ) from exc
 
 
 def modifier_remise_cheques(
@@ -161,7 +184,7 @@ def modifier_remise_cheques(
         with conn.cursor() as cur:
             cur.execute(sql, (date_remise, ref_net, lib_net, notes_net, remise_id))
             if cur.rowcount == 0:
-                raise RemiseChequesErreur("Remise de chèques introuvable.")
+                raise RemiseChequesErreur("Remise introuvable.")
         conn.commit()
 
 
@@ -173,6 +196,8 @@ def lister_remises_cheques(saison_id: int | None) -> list[dict]:
         SELECT
             rc.id,
             rc.id_saison,
+            rc.id_mode_reglement,
+            mr.libelle AS mode_reglement,
             rc.date_remise,
             rc.reference,
             rc.libelle,
@@ -182,11 +207,22 @@ def lister_remises_cheques(saison_id: int | None) -> list[dict]:
             COUNT(m.id) AS nb_cheques,
             COALESCE(SUM(m.montant), 0.00) AS montant_total
         FROM public.remises_cheques rc
+        LEFT JOIN public.modes_reglement mr ON mr.id = rc.id_mode_reglement
         LEFT JOIN public.mouvements m
             ON m.id_remise_cheque = rc.id
            AND m.sens = 1
         WHERE rc.id_saison = %s
-        GROUP BY rc.id, rc.id_saison, rc.date_remise, rc.reference, rc.libelle, rc.statut, rc.date_depot, rc.notes
+        GROUP BY
+            rc.id,
+            rc.id_saison,
+            rc.id_mode_reglement,
+            mr.libelle,
+            rc.date_remise,
+            rc.reference,
+            rc.libelle,
+            rc.statut,
+            rc.date_depot,
+            rc.notes
         ORDER BY rc.date_remise DESC, rc.id DESC
     """
     with get_connexion() as conn:
@@ -240,7 +276,7 @@ def marquer_remise_deposee(
                 (depot, remise_id),
             )
             if cur.rowcount == 0:
-                raise RemiseChequesErreur("Remise de chèques introuvable.")
+                raise RemiseChequesErreur("Remise introuvable.")
 
             cur.execute(
                 """

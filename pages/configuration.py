@@ -1,5 +1,6 @@
 from nicegui import ui
 from pages.config_onglets.onglet_activites import bloc_activites
+from pages.config_onglets.onglet_association import bloc_association
 from pages.config_onglets.onglet_banques import bloc_banques
 from pages.config_onglets.onglet_categories_mouvements import bloc_categories_mouvements
 from pages.config_onglets.onglet_modes_reglement import bloc_modes_reglement
@@ -17,6 +18,7 @@ def contenu_configuration():
         ).props("flat")
 
     with ui.tabs().classes("w-full max-w-4xl") as onglets:
+        tab_association = ui.tab("Association", icon="groups")
         tab_saisons = ui.tab("Saisons", icon="calendar_month")
         tab_activites = ui.tab("Activités", icon="sports_gymnastics")
         tab_remises = ui.tab("Remises", icon="percent")
@@ -25,7 +27,12 @@ def contenu_configuration():
         tab_categories = ui.tab("Catégories", icon="category")
         tab_autres = ui.tab("Autres", icon="tune")
 
-    with ui.tab_panels(onglets, value=tab_saisons).classes("w-full max-w-4xl mt-4"):
+    with ui.tab_panels(onglets, value=tab_association).classes(
+        "w-full max-w-4xl mt-4"
+    ):
+        with ui.tab_panel(tab_association):
+            bloc_association()
+
         with ui.tab_panel(tab_saisons):
             bloc_saisons()
 

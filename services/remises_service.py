@@ -89,6 +89,48 @@ def lister_membres_famille(famille_id: int) -> list[dict]:
             return cur.fetchall()
 
 
+def recalculer_remises_famille(famille_id: int, saison_id: int | None = None) -> None:
+    """Appelle sync_remises_famille en base pour recalculer les remises automatiques."""
+    if not famille_id or int(famille_id) <= 0:
+        raise RemiseErreur("Famille invalide pour le recalcul des remises.")
+
+    fid = int(famille_id)
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM public.familles WHERE id = %s",
+                (fid,),
+            )
+            if cur.fetchone() is None:
+                raise RemiseErreur("Famille introuvable.")
+
+            if saison_id is not None:
+                cur.execute(
+                    "SELECT sync_remises_famille(%s, %s)",
+                    (fid, int(saison_id)),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT DISTINCT id_saison
+                    FROM public.remises
+                    WHERE id_famille = %s
+                    """,
+                    (fid,),
+                )
+                saisons_famille = [
+                    int(r["id_saison"])
+                    for r in cur.fetchall()
+                    if r.get("id_saison") is not None
+                ]
+                for sid in saisons_famille:
+                    cur.execute(
+                        "SELECT sync_remises_famille(%s, %s)",
+                        (fid, sid),
+                    )
+        conn.commit()
+
+
 def _verifier_membre_famille(conn, famille_id: int, membre_id: int | None) -> None:
     if membre_id is None:
         return

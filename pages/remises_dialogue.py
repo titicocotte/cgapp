@@ -8,6 +8,7 @@ from services.remises_service import (
     creer_remise,
     lister_remises,
     modifier_remise,
+    recalculer_remises_famille,
     supprimer_remise,
 )
 from services.saisons_service import lister_saisons
@@ -54,11 +55,22 @@ def ajouter_bouton_gestion_remises(
                     ).classes("w-64").props("outlined dense")
                     select_saison.add_slot("prepend", '<q-icon name="calendar_today" />')
 
-                bouton_ajouter = ui.button("Nouvelle remise", icon="add_circle", on_click=lambda: ouvrir_formulaire()).props(
-                    "unelevated color=primary"
-                )
-                if not saisons:
-                    bouton_ajouter.disable()
+                with ui.row().classes("items-center gap-2 flex-wrap"):
+                    bouton_recalculer = ui.button(
+                        "Recalculer remises auto",
+                        icon="sync",
+                        on_click=lambda: recalculer_auto(),
+                    ).props("outline color=primary").tooltip(
+                        "Recalculer les remises automatiques de cette famille"
+                    )
+                    bouton_ajouter = ui.button(
+                        "Nouvelle remise",
+                        icon="add_circle",
+                        on_click=lambda: ouvrir_formulaire(),
+                    ).props("unelevated color=primary")
+                    if not saisons:
+                        bouton_recalculer.disable()
+                        bouton_ajouter.disable()
 
             conteneur_liste = ui.column().classes("w-full gap-3 mt-4")
 
@@ -67,6 +79,30 @@ def ajouter_bouton_gestion_remises(
                 ui.notify(message, type="positive", icon="check_circle")
                 if on_change:
                     on_change()
+
+            def _saison_cible_recalcul() -> int | None:
+                valeur_saison = select_saison.value
+                if valeur_saison not in (None, "", 0, "0"):
+                    return int(valeur_saison)
+                return int(saison_id) if saison_id is not None else None
+
+            def recalculer_auto():
+                try:
+                    cible_saison = _saison_cible_recalcul()
+                    recalculer_remises_famille(
+                        famille_id=int(famille_id),
+                        saison_id=cible_saison,
+                    )
+                    ui.notify(
+                        "Remises automatiques recalculées.",
+                        type="positive",
+                        icon="check_circle",
+                    )
+                    rafraichir_liste()
+                    if on_change:
+                        on_change()
+                except (RemiseErreur, ValueError) as exc:
+                    ui.notify(str(exc), type="negative", icon="error")
 
             def rafraichir_liste():
                 conteneur_liste.clear()
@@ -81,7 +117,7 @@ def ajouter_bouton_gestion_remises(
                     famille_id=famille_id,
                     membre_id=membre_id,
                 )
-                
+
                 total_saison = sum((Decimal(str(r["montant_remise"])) for r in remises), Decimal("0.00"))
 
                 with conteneur_liste:
@@ -100,7 +136,7 @@ def ajouter_bouton_gestion_remises(
                     for remise in remises:
                         est_auto = remise["type_remise"] == "AUTOMATIQUE"
                         border_color = "border-l-4 border-l-emerald-500" if est_auto else "border-l-4 border-l-indigo-500"
-                        
+
                         with ui.card().classes(f"w-full p-4 bg-white border border-slate-100 shadow-sm rounded-lg {border_color}"):
                             with ui.row().classes("w-full items-start justify-between gap-3 flex-wrap"):
                                 with ui.column().classes("gap-1 min-w-0 flex-grow"):
@@ -110,7 +146,7 @@ def ajouter_bouton_gestion_remises(
                                             ui.badge("⚡ Automatique", color="teal-6").props("rounded text-caption")
                                         else:
                                             ui.badge("✍️ Manuelle", color="indigo-6").props("rounded text-caption")
-                                        
+
                                         # Chip Membre vs Famille
                                         if remise["membre"]:
                                             ui.badge(f"👤 {remise['membre']}", color="blue-1").classes("text-blue-900 font-medium")
@@ -261,7 +297,7 @@ def ajouter_bouton_gestion_remises(
                     with ui.row().classes("items-center gap-2 text-red-600 mb-2"):
                         ui.icon("warning", size="md")
                         ui.label("Confirmer la suppression").classes("text-lg font-bold")
-                    
+
                     ui.label(
                         f"Voulez-vous vraiment supprimer la remise de {_formater_montant(remise['montant_remise'])} ?"
                     ).classes("text-sm text-gray-700")

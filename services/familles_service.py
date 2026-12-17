@@ -422,6 +422,119 @@ def modifier_membre(
         conn.commit()
 
 
+def detacher_membre_vers_nouvelle_famille(
+    membre_id: int,
+    nom_famille: str,
+    civilite_famille: str | None = None,
+    prenom_famille: str | None = None,
+    adresse: str | None = None,
+    complement_adresse: str | None = None,
+    code_postal: str | None = None,
+    ville: str | None = None,
+    telephone: str | None = None,
+    email: str | None = None,
+    notes_famille: str | None = None,
+) -> int:
+    """Crée une nouvelle famille et y rattache le membre existant en conservant son historique."""
+    nom_net = (nom_famille or "").strip().upper()
+    if not nom_net:
+        raise FamilleErreur("Le nom de la nouvelle famille est obligatoire.")
+
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT m.id, m.id_famille, m.prenom, m.nom, m.notes,
+                       f.nom AS nom_ancienne_famille, f.prenom AS prenom_ancienne_famille
+                FROM public.membres m
+                LEFT JOIN public.familles f ON f.id = m.id_famille
+                WHERE m.id = %s
+                FOR UPDATE OF m
+                """,
+                (int(membre_id),),
+            )
+            membre = cur.fetchone()
+            if membre is None:
+                raise FamilleErreur("Membre introuvable.")
+
+            ancienne_fam_lib = " ".join(
+                p
+                for p in (
+                    membre.get("nom_ancienne_famille"),
+                    membre.get("prenom_ancienne_famille"),
+                )
+                if p
+            )
+            mention_hist = (
+                f"Précédemment rattaché à la famille « {ancienne_fam_lib} »."
+                if ancienne_fam_lib
+                else None
+            )
+
+            notes_fam_net = (notes_famille or "").strip()
+            if mention_hist and mention_hist.lower() not in notes_fam_net.lower():
+                notes_fam_net = (
+                    f"{notes_fam_net}\n{mention_hist}".strip()
+                    if notes_fam_net
+                    else mention_hist
+                )
+
+            cur.execute(
+                """
+                INSERT INTO public.familles (
+                    civilite,
+                    nom,
+                    prenom,
+                    adresse,
+                    complement_adresse,
+                    code_postal,
+                    ville,
+                    telephone,
+                    email,
+                    notes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    civilite_famille
+                    if civilite_famille in ("M.", "Mme", "Famille")
+                    else None,
+                    nom_net,
+                    (prenom_famille or "").strip().title() or None,
+                    (adresse or "").strip() or None,
+                    (complement_adresse or "").strip() or None,
+                    (code_postal or "").strip() or None,
+                    (ville or "").strip().upper() or None,
+                    (telephone or "").strip() or None,
+                    (email or "").strip() or None,
+                    notes_fam_net or None,
+                ),
+            )
+            nouvelle_famille_id = int(cur.fetchone()["id"])
+
+            notes_membre_net = (membre.get("notes") or "").strip()
+            if mention_hist and mention_hist.lower() not in notes_membre_net.lower():
+                notes_membre_net = (
+                    f"{notes_membre_net}\n{mention_hist}".strip()
+                    if notes_membre_net
+                    else mention_hist
+                )
+
+            cur.execute(
+                """
+                UPDATE public.membres
+                SET id_famille = %s,
+                    notes = %s
+                WHERE id = %s
+                """,
+                (nouvelle_famille_id, notes_membre_net or None, int(membre_id)),
+            )
+        conn.commit()
+
+    return nouvelle_famille_id
+
+
 def supprimer_membre(membre_id: int) -> None:
     try:
         with get_connexion() as conn:

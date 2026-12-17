@@ -216,6 +216,48 @@ def obtenir_mouvement(mouvement_id: int) -> dict | None:
             return cur.fetchone()
 
 
+def obtenir_dernier_cheque_famille(
+    id_famille: int,
+    id_saison: int | None = None,
+) -> dict | None:
+    sql = """
+        SELECT
+            m.id,
+            m.id_banque,
+            b.nom AS banque_nom,
+            m.emetteur,
+            m.date_operation,
+            m.date_encaissement
+        FROM public.mouvements m
+        JOIN public.modes_reglement mr ON mr.id = m.id_mode_reglement
+        LEFT JOIN public.banques b ON b.id = m.id_banque
+        WHERE m.sens = 1
+          AND m.id_famille = %s
+          AND (
+              mr.libelle ILIKE '%%chèque%%'
+              OR mr.libelle ILIKE '%%cheque%%'
+          )
+    """
+    params: list[object] = [int(id_famille)]
+
+    if id_saison is not None:
+        sql += " AND m.id_saison = %s"
+        params.append(int(id_saison))
+
+    sql += """
+        ORDER BY
+            m.date_operation DESC,
+            COALESCE(m.date_encaissement, m.date_operation) DESC,
+            m.id DESC
+        LIMIT 1
+    """
+
+    with get_connexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchone()
+
+
 def creer_mouvement(
     sens: int | str,
     id_saison: int,

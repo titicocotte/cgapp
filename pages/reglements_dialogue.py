@@ -11,6 +11,7 @@ from services.mouvements_service import (
     creer_mouvement,
     lister_mouvements,
     modifier_mouvement,
+    obtenir_dernier_cheque_famille,
     supprimer_mouvement,
 )
 from services.reglements_service import (
@@ -70,6 +71,11 @@ def _id_categorie_inscription() -> int | None:
         if (cat.get("nom") or "").strip().lower() == "inscription / adhésion":
             return int(cat["id"])
     return None
+
+
+def _est_mode_cheque(libelle_mode: str | None) -> bool:
+    texte = (libelle_mode or "").strip().lower()
+    return "chèque" in texte or "cheque" in texte
 
 
 def ouvrir_dialogue_reglements_famille(
@@ -139,6 +145,27 @@ def ouvrir_dialogue_reglements_famille(
             for b in banques:
                 options_banques[int(b["id"])] = b["nom"]
 
+            dernier_cheque = (
+                obtenir_dernier_cheque_famille(
+                    id_famille=famille_courante_id,
+                    id_saison=int(saison_id),
+                )
+                if est_creation
+                else None
+            )
+
+            dernier_cheque_banque: int | None = None
+            if dernier_cheque and dernier_cheque.get("id_banque") is not None:
+                bid = int(dernier_cheque["id_banque"])
+                if bid in options_banques:
+                    dernier_cheque_banque = bid
+
+            dernier_cheque_emetteur: str = (
+                (dernier_cheque.get("emetteur") or "").strip()
+                if dernier_cheque
+                else ""
+            )
+
             banque_defaut: int | None = None
             if not est_creation and mouvement.get("id_banque") is not None:
                 banque_actuelle_id = int(mouvement["id_banque"])
@@ -147,6 +174,18 @@ def ouvrir_dialogue_reglements_famille(
                         "banque_nom", f"Banque #{banque_actuelle_id}"
                     )
                 banque_defaut = banque_actuelle_id
+            elif est_creation and _est_mode_cheque(options_modes.get(mode_defaut)):
+                banque_defaut = dernier_cheque_banque
+
+            emetteur_defaut = (
+                (
+                    dernier_cheque_emetteur
+                    if _est_mode_cheque(options_modes.get(mode_defaut))
+                    else ""
+                )
+                if est_creation
+                else (mouvement.get("emetteur") or "")
+            )
 
             synthese_courante = calculer_synthese_mouvements(
                 id_saison=int(saison_id),
@@ -228,7 +267,7 @@ def ouvrir_dialogue_reglements_famille(
                     c_emetteur = ui.input(
                         "Émetteur (si différent)",
                         placeholder=lib_fam,
-                        value="" if est_creation else (mouvement.get("emetteur") or ""),
+                        value=emetteur_defaut,
                     ).classes("flex-1")
                     c_ref = ui.input(
                         "Référence (n° chèque, virement...)",
@@ -243,6 +282,17 @@ def ouvrir_dialogue_reglements_famille(
                     c_encaisse = ui.checkbox(
                         "Encaissé", value=encaisse_defaut
                     ).classes("mt-2")
+
+                if est_creation:
+                    def _on_mode_change(e) -> None:
+                        lib_mode = options_modes.get(e.value)
+                        if _est_mode_cheque(lib_mode):
+                            if c_banque.value is None and dernier_cheque_banque is not None:
+                                c_banque.value = dernier_cheque_banque
+                            if not (c_emetteur.value or "").strip() and dernier_cheque_emetteur:
+                                c_emetteur.value = dernier_cheque_emetteur
+
+                    c_mode.on_value_change(_on_mode_change)
 
                 def _valider_form() -> None:
                     date_reg_txt = (c_date_reg.value or "").strip()
@@ -269,6 +319,13 @@ def ouvrir_dialogue_reglements_famille(
                         ui.notify("Le montant est obligatoire.", type="warning")
                         return
 
+                    emetteur_saisi = (c_emetteur.value or "").strip()
+                    emetteur_final = (
+                        emetteur_saisi
+                        if emetteur_saisi
+                        else (lib_fam if est_creation else None)
+                    )
+
                     try:
                         if est_creation:
                             creer_mouvement(
@@ -282,7 +339,7 @@ def ouvrir_dialogue_reglements_famille(
                                 id_categorie=categorie_inscription_id,
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
-                                emetteur=c_emetteur.value,
+                                emetteur=emetteur_final,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
                             )
@@ -308,7 +365,7 @@ def ouvrir_dialogue_reglements_famille(
                                 libelle=mouvement.get("libelle"),
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
-                                emetteur=c_emetteur.value,
+                                emetteur=emetteur_final,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
                             )
