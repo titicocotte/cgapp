@@ -48,18 +48,16 @@ def _formater_mois_label(mois_cle: str) -> str:
     return f"{MOIS_FR.get(mois, mois)} {annee}"
 
 
-def _nom_famille(ligne: dict) -> str:
+def _libelle_payeur(ligne: dict) -> str:
+    tiers_txt = (ligne.get("tiers") or "").strip()
+    if tiers_txt:
+        return tiers_txt
     prenom = (ligne.get("famille_prenom") or "").strip()
     nom = (ligne.get("famille_nom") or "").strip()
-    return f"{prenom} {nom}".strip() or f"Famille #{ligne.get('id_famille')}"
-
-
-def _libelle_payeur(ligne: dict) -> str:
-    famille_txt = _nom_famille(ligne)
-    emetteur_txt = (ligne.get("emetteur") or "").strip()
-    if emetteur_txt:
-        return f"{famille_txt} (Émetteur : {emetteur_txt})"
-    return famille_txt
+    famille_txt = f"{prenom} {nom}".strip()
+    if famille_txt:
+        return famille_txt
+    return f"Mouvement #{ligne.get('id')}"
 
 
 def _champ_date_fr(label: str, value: str = "") -> ui.date_input:

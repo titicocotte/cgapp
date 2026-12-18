@@ -17,7 +17,6 @@ def lister_cheques_disponibles(
 
     conditions = [
         "m.sens = 1",
-        "m.id_famille IS NOT NULL",
         "m.id_saison = %s",
         "m.id_mode_reglement = %s",
         "m.id_remise_cheque IS NULL",
@@ -47,15 +46,15 @@ def lister_cheques_disponibles(
             COALESCE(m.date_encaissement, m.date_operation) AS date_encaissement,
             to_char(COALESCE(m.date_encaissement, m.date_operation), 'YYYY-MM') AS mois_cle,
             m.montant,
-            m.emetteur,
+            m.tiers,
             m.reference,
             m.notes
         FROM public.mouvements m
         JOIN public.modes_reglement mr ON mr.id = m.id_mode_reglement
-        JOIN public.familles f ON f.id = m.id_famille
+        LEFT JOIN public.familles f ON f.id = m.id_famille
         LEFT JOIN public.banques b ON b.id = m.id_banque
         WHERE {where_clause}
-        ORDER BY COALESCE(m.date_encaissement, m.date_operation) ASC, f.nom ASC, m.id ASC
+        ORDER BY COALESCE(m.date_encaissement, m.date_operation) ASC, m.tiers ASC, m.id ASC
     """
     with get_connexion() as conn:
         with conn.cursor() as cur:
@@ -106,9 +105,9 @@ def creer_remise_cheques(
                         "Un ou plusieurs règlements sélectionnés sont introuvables."
                     )
                 for l in lignes:
-                    if int(l["sens"]) != 1 or l["id_famille"] is None:
+                    if int(l["sens"]) != 1:
                         raise RemiseChequesErreur(
-                            "Seuls les règlements de familles peuvent être remis."
+                            "Seuls les mouvements en recette peuvent être remis."
                         )
                     if int(l["id_saison"]) != int(saison_id):
                         raise RemiseChequesErreur(
@@ -243,16 +242,16 @@ def lister_cheques_remise(remise_id: int) -> list[dict]:
             m.date_operation AS date_reglement,
             COALESCE(m.date_encaissement, m.date_operation) AS date_encaissement,
             m.montant,
-            m.emetteur,
+            m.tiers,
             m.reference,
             m.notes,
             m.encaisse
         FROM public.mouvements m
-        JOIN public.familles f ON f.id = m.id_famille
+        LEFT JOIN public.familles f ON f.id = m.id_famille
         LEFT JOIN public.banques b ON b.id = m.id_banque
         WHERE m.id_remise_cheque = %s
           AND m.sens = 1
-        ORDER BY COALESCE(m.date_encaissement, m.date_operation) ASC, f.nom ASC, m.id ASC
+        ORDER BY COALESCE(m.date_encaissement, m.date_operation) ASC, m.tiers ASC, m.id ASC
     """
     with get_connexion() as conn:
         with conn.cursor() as cur:

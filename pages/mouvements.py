@@ -109,7 +109,7 @@ def contenu_mouvements() -> None:
         with ui.row().classes("w-full items-end gap-3 flex-wrap"):
             champ_recherche = ui.input(
                 "Recherche",
-                placeholder="Libellé, famille, émetteur, réf., notes...",
+                placeholder="Tiers, catégorie, famille, réf., notes...",
             ).classes("flex-1 min-w-56")
 
             select_sens = ui.select(
@@ -218,15 +218,19 @@ def contenu_mouvements() -> None:
                 options_banques[bid] = mouvement.get("banque_nom", f"Banque #{bid}")
 
         categories = lister_categories_mouvements(actifs_uniquement=True)
-        options_categories: dict[int | None, str] = {None: "Non précisée"}
-        for c in categories:
-            options_categories[int(c["id"])] = c["nom"]
+        options_categories: dict[int, str] = {
+            int(c["id"]): c["nom"] for c in categories
+        }
         if not est_creation and mouvement.get("id_categorie") is not None:
             cid = int(mouvement["id_categorie"])
             if cid not in options_categories:
                 options_categories[cid] = mouvement.get(
                     "categorie_nom", f"Catégorie #{cid}"
                 )
+
+        if not options_categories:
+            ui.notify("Aucune catégorie de mouvement active configurée.", type="warning")
+            return
 
         options_familles_form: dict[int | None, str] = {
             None: "Aucune (hors famille)",
@@ -239,11 +243,13 @@ def contenu_mouvements() -> None:
                     mouvement.get("famille_nom") or f"Famille #{fid}"
                 )
 
-        sens_defaut = (
-            SENS_RECETTE
-            if est_creation
-            else int(mouvement.get("sens", SENS_RECETTE))
-        )
+        sens_courant = {
+            "val": (
+                SENS_RECETTE
+                if est_creation
+                else int(mouvement.get("sens", SENS_RECETTE))
+            )
+        }
         mode_defaut = (
             next(iter(options_modes))
             if est_creation
@@ -255,7 +261,7 @@ def contenu_mouvements() -> None:
             else int(mouvement["id_banque"])
         )
         categorie_defaut = (
-            None
+            next(iter(options_categories))
             if est_creation or mouvement.get("id_categorie") is None
             else int(mouvement["id_categorie"])
         )
@@ -289,37 +295,56 @@ def contenu_mouvements() -> None:
             else f"Modifier le mouvement #{mouvement['id']}"
         )
 
-        with ui.dialog() as dlg, ui.card().classes("w-full max-w-xl p-4"):
-            ui.label(titre).classes("text-lg font-semibold mb-2")
+        classes_depense_actif = (
+            "flex-1 !bg-rose-600 !text-white border-2 border-rose-700 font-semibold shadow-sm"
+        )
+        classes_depense_inactif = (
+            "flex-1 !bg-rose-50 !text-rose-700 border border-rose-200 font-medium"
+        )
+        classes_recette_actif = (
+            "flex-1 !bg-emerald-600 !text-white border-2 border-emerald-700 font-semibold shadow-sm"
+        )
+        classes_recette_inactif = (
+            "flex-1 !bg-emerald-50 !text-emerald-700 border border-emerald-200 font-medium"
+        )
 
-            with ui.row().classes("w-full gap-3"):
-                c_sens = ui.select(
-                    options={
-                        SENS_RECETTE: "Recette (+)",
-                        SENS_DEPENSE: "Dépense (-)",
-                    },
-                    value=sens_defaut,
-                    label="Sens *",
-                ).classes("w-44")
-                c_date_op = _champ_date_fr(
-                    "Date opération *", value=date_op_defaut
-                ).classes("flex-1")
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-xl p-4"):
+            ui.label(titre).classes("text-lg font-semibold text-slate-900 mb-2")
+
+            with ui.row().classes("w-full gap-2 mb-3"):
+                btn_sens_depense = ui.button(
+                    "Dépense (-)",
+                    icon="remove_circle",
+                    on_click=lambda: _definir_sens(SENS_DEPENSE),
+                ).props("flat no-caps").classes(classes_depense_inactif)
+
+                btn_sens_recette = ui.button(
+                    "Recette (+)",
+                    icon="add_circle",
+                    on_click=lambda: _definir_sens(SENS_RECETTE),
+                ).props("flat no-caps").classes(classes_recette_actif)
+
+            with ui.row().classes("w-full gap-3 items-end"):
                 c_montant = ui.input(
                     "Montant (€) *", value=montant_defaut
                 ).classes("w-36")
+                c_date_op = _champ_date_fr(
+                    "Date opération *", value=date_op_defaut
+                ).classes("flex-1")
 
-            with ui.row().classes("w-full gap-3 mt-2"):
+            with ui.row().classes("w-full gap-3 mt-2 items-end"):
+                c_tiers = ui.input(
+                    "Tiers *",
+                    placeholder="Ex. Fournisseur, membre, banque...",
+                    value="" if est_creation else (mouvement.get("tiers") or ""),
+                ).classes("flex-1")
                 c_categorie = ui.select(
                     options=options_categories,
                     value=categorie_defaut,
-                    label="Catégorie",
-                ).classes("flex-1")
-                c_libelle = ui.input(
-                    "Libellé",
-                    value="" if est_creation else (mouvement.get("libelle") or ""),
+                    label="Catégorie *",
                 ).classes("flex-1")
 
-            with ui.row().classes("w-full gap-3 mt-2"):
+            with ui.row().classes("w-full gap-3 mt-2 items-end"):
                 c_famille = ui.select(
                     options=options_familles_form,
                     value=famille_defaut,
@@ -331,34 +356,47 @@ def contenu_mouvements() -> None:
                     label="Mode de règlement *",
                 ).classes("flex-1")
 
-            with ui.row().classes("w-full gap-3 mt-2"):
+            with ui.row().classes("w-full gap-3 mt-2 items-end"):
                 c_banque = ui.select(
                     options=options_banques,
                     value=banque_defaut,
                     label="Banque",
                 ).classes("flex-1")
-                c_emetteur = ui.input(
-                    "Émetteur / Tiers",
-                    value="" if est_creation else (mouvement.get("emetteur") or ""),
-                ).classes("flex-1")
-
-            with ui.row().classes("w-full gap-3 mt-2"):
                 c_ref = ui.input(
                     "Référence",
                     value="" if est_creation else (mouvement.get("reference") or ""),
                 ).classes("flex-1")
-                c_date_enc = _champ_date_fr(
-                    "Date encaissement", value=date_enc_defaut
-                ).classes("flex-1")
 
             with ui.row().classes("w-full gap-3 mt-2 items-center"):
+                c_date_enc = _champ_date_fr(
+                    "Date encaissement", value=date_enc_defaut
+                ).classes("w-44")
                 c_notes = ui.input(
-                    "Notes (optionnel)",
+                    "Notes / Particularité (optionnel)",
                     value="" if est_creation else (mouvement.get("notes") or ""),
                 ).classes("flex-1")
                 c_encaisse = ui.checkbox(
                     "Encaissé", value=encaisse_defaut
                 ).classes("mt-2")
+
+            def _definir_sens(nouveau_sens: int) -> None:
+                sens_courant["val"] = int(nouveau_sens)
+                if sens_courant["val"] == SENS_DEPENSE:
+                    btn_sens_depense.classes(
+                        replace=classes_depense_actif
+                    ).update()
+                    btn_sens_recette.classes(
+                        replace=classes_recette_inactif
+                    ).update()
+                else:
+                    btn_sens_recette.classes(
+                        replace=classes_recette_actif
+                    ).update()
+                    btn_sens_depense.classes(
+                        replace=classes_depense_inactif
+                    ).update()
+
+            _definir_sens(sens_courant["val"])
 
             def _enregistrer() -> None:
                 date_op_txt = (c_date_op.value or "").strip()
@@ -370,6 +408,15 @@ def contenu_mouvements() -> None:
                     )
                 except ValueError as exc:
                     ui.notify(str(exc), type="warning")
+                    return
+
+                tiers_txt = (c_tiers.value or "").strip()
+                if not tiers_txt:
+                    ui.notify("Le champ tiers est obligatoire.", type="warning")
+                    return
+
+                if c_categorie.value is None:
+                    ui.notify("La catégorie est obligatoire.", type="warning")
                     return
 
                 montant_txt = (
@@ -386,18 +433,17 @@ def contenu_mouvements() -> None:
                 try:
                     if est_creation:
                         creer_mouvement(
-                            sens=int(c_sens.value),
+                            sens=int(sens_courant["val"]),
                             id_saison=int(saison_cible),
                             id_mode_reglement=int(c_mode.value),
                             montant=montant_txt,
                             date_operation=date_op_val,
+                            tiers=tiers_txt,
                             id_famille=c_famille.value,
                             id_banque=c_banque.value,
-                            id_categorie=c_categorie.value,
-                            libelle=c_libelle.value,
+                            id_categorie=int(c_categorie.value),
                             date_encaissement=date_enc_val,
                             encaisse=bool(c_encaisse.value),
-                            emetteur=c_emetteur.value,
                             reference=c_ref.value,
                             notes=c_notes.value,
                         )
@@ -405,19 +451,18 @@ def contenu_mouvements() -> None:
                     else:
                         modifier_mouvement(
                             mouvement_id=int(mouvement["id"]),
-                            sens=int(c_sens.value),
+                            sens=int(sens_courant["val"]),
                             id_saison=int(saison_cible),
                             id_mode_reglement=int(c_mode.value),
                             montant=montant_txt,
                             date_operation=date_op_val,
+                            tiers=tiers_txt,
                             id_famille=c_famille.value,
                             id_banque=c_banque.value,
                             id_remise_cheque=mouvement.get("id_remise_cheque"),
-                            id_categorie=c_categorie.value,
-                            libelle=c_libelle.value,
+                            id_categorie=int(c_categorie.value),
                             date_encaissement=date_enc_val,
                             encaisse=bool(c_encaisse.value),
-                            emetteur=c_emetteur.value,
                             reference=c_ref.value,
                             notes=c_notes.value,
                         )
@@ -639,10 +684,10 @@ def contenu_mouvements() -> None:
                 couleur_montant = (
                     "text-green-700" if est_recette else "text-red-700"
                 )
+                tiers_txt = (m.get("tiers") or "").strip()
                 titre_mvt = (
-                    (m.get("libelle") or "").strip()
+                    tiers_txt
                     or (m.get("categorie_nom") or "").strip()
-                    or (m.get("famille_nom") or "").strip()
                     or f"Mouvement #{m['id']}"
                 )
                 date_op_str = formater_date_fr(m.get("date_operation"))
@@ -687,8 +732,6 @@ def contenu_mouvements() -> None:
                                 infos.append(m["mode_reglement_libelle"])
                             if m.get("banque_nom"):
                                 infos.append(f"Banque : {m['banque_nom']}")
-                            if m.get("emetteur"):
-                                infos.append(f"Émetteur : {m['emetteur']}")
                             if m.get("reference"):
                                 infos.append(f"Réf. : {m['reference']}")
                             if m.get("notes"):

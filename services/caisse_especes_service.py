@@ -379,16 +379,19 @@ def creer_mouvement_especes(
     montant: Decimal | float | int,
     date_operation: date,
     saison_id: int | None = None,
+    tiers: str | None = None,
+    id_categorie: int | None = None,
     libelle: str | None = None,
     reference: str | None = None,
     notes: str | None = None,
     encaisse: bool = True,
-    verifier_solde_depense: bool = True,
+    verifier_solde_depense: bool = False,
 ) -> int:
     """
     Crée un mouvement en espèces (sens = 1 pour entrée, sens = -1 pour dépense).
     Retourne l'id du mouvement créé.
     """
+    del libelle  # champ supprimé sur public.mouvements
     sens_val = int(sens)
     if sens_val not in (1, -1):
         raise CaisseEspecesErreur("Le sens du mouvement doit être 1 (entrée) ou -1 (dépense).")
@@ -397,9 +400,12 @@ def creer_mouvement_especes(
     if montant_val <= Decimal("0.00"):
         raise CaisseEspecesErreur("Le montant doit être supérieur à 0,00 €.")
 
-    libelle_clean = (libelle or "").strip()
-    if not libelle_clean:
-        raise CaisseEspecesErreur("Le libellé est obligatoire.")
+    tiers_clean = (tiers or "").strip()
+    if not tiers_clean:
+        raise CaisseEspecesErreur("Le tiers est obligatoire.")
+
+    if id_categorie is None:
+        raise CaisseEspecesErreur("La catégorie est obligatoire.")
 
     if sens_val == -1 and verifier_solde_depense:
         etat = obtenir_etat_caisse(saison_id=saison_id)
@@ -418,7 +424,8 @@ def creer_mouvement_especes(
                     sens,
                     id_saison,
                     id_mode_reglement,
-                    libelle,
+                    id_categorie,
+                    tiers,
                     date_operation,
                     date_encaissement,
                     encaisse,
@@ -426,14 +433,15 @@ def creer_mouvement_especes(
                     reference,
                     notes
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (
                     sens_val,
                     saison_id,
                     mode_id,
-                    libelle_clean,
+                    int(id_categorie),
+                    tiers_clean,
                     date_operation,
                     date_operation if encaisse else None,
                     bool(encaisse),
@@ -464,19 +472,22 @@ def lister_mouvements_caisse(saison_id: int | None = None, limite: int = 200) ->
             m.id_famille,
             f.nom AS famille_nom,
             f.prenom AS famille_prenom,
+            m.id_categorie,
+            mc.nom AS categorie_nom,
             m.sens,
             m.montant,
             m.date_operation,
             m.date_encaissement,
             COALESCE(m.date_encaissement, m.date_operation) AS date_effective,
             m.encaisse,
-            m.libelle,
+            m.tiers,
             m.reference,
             m.notes
         FROM public.mouvements m
         JOIN public.modes_reglement mr ON mr.id = m.id_mode_reglement
         LEFT JOIN public.saisons s ON s.id = m.id_saison
         LEFT JOIN public.familles f ON f.id = m.id_famille
+        LEFT JOIN public.mouvements_categories mc ON mc.id = m.id_categorie
         WHERE (LOWER(mr.libelle) LIKE '%%espèce%%' OR LOWER(mr.libelle) LIKE '%%espece%%')
           {filtre_saison}
         ORDER BY COALESCE(m.date_encaissement, m.date_operation) DESC, m.id DESC

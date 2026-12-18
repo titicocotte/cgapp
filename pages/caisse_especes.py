@@ -17,8 +17,10 @@ from services.caisse_especes_service import (
     obtenir_etat_caisse,
     supprimer_remise_especes,
 )
+from services.mouvements_categories_service import lister_categories_mouvements
 from services.saisons_service import lister_saisons
 from ui.theme_modules import afficher_en_tete_module
+from utils.dates_fr import formater_date_fr, parser_date_fr
 
 
 def _fmt_eur(val: Decimal | float | int | None) -> str:
@@ -39,6 +41,12 @@ def _fmt_date(val: date | str | None) -> str:
         return str(val)
 
 
+def _champ_date_fr(label: str, value: str = "") -> ui.date_input:
+    champ = ui.date_input(label, value=value)
+    champ.picker.props('mask="DD/MM/YYYY" first-day-of-week="1"')
+    return champ
+
+
 def contenu_caisse_especes() -> None:
     """Contenu principal de la page / onglet Caisse Espèces."""
     saisons = lister_saisons()
@@ -56,9 +64,14 @@ def contenu_caisse_especes() -> None:
     if saison_active_id is None and saisons:
         saison_active_id = int(saisons[0]["id"])
 
+    categories_toutes = lister_categories_mouvements(actifs_uniquement=False)
+    categories_par_id: dict[int, str] = {
+        int(c["id"]): c["nom"] for c in categories_toutes
+    }
+
     state = {
         "saison_id": saison_active_id,
-        "date_remise": date.today().isoformat(),
+        "date_remise": formater_date_fr(date.today()),
         "reference": "",
         "libelle": "",
         "notes": "",
@@ -135,23 +148,23 @@ def contenu_caisse_especes() -> None:
             "text-base font-semibold text-slate-800 mb-3"
         )
 
-        with ui.grid().classes("w-full grid-cols-1 md:grid-cols-4 gap-3 mb-4"):
-            inp_date_remise = ui.input(
-                label="Date de remise (AAAA-MM-JJ)",
+        with ui.grid().classes("w-full grid-cols-1 md:grid-cols-4 gap-3 mb-4 items-end"):
+            inp_date_remise = _champ_date_fr(
+                "Date de remise (jj/mm/aaaa)",
                 value=state["date_remise"],
-            ).props("dense outlined")
+            ).classes("w-full")
             inp_reference = ui.input(
                 label="Référence bordereau / enveloppe",
                 placeholder="Ex. ESP-2026-01",
-            ).props("dense outlined")
+            ).classes("w-full")
             inp_libelle = ui.input(
                 label="Libellé",
                 placeholder="Ex. Dépôt espèces décembre",
-            ).props("dense outlined")
+            ).classes("w-full")
             inp_notes = ui.input(
                 label="Notes",
                 placeholder="Optionnel",
-            ).props("dense outlined")
+            ).classes("w-full")
 
         inputs_coupures: dict[Decimal, ui.number] = {}
         labels_sous_totaux: dict[Decimal, ui.label] = {}
@@ -236,8 +249,8 @@ def contenu_caisse_especes() -> None:
             {"name": "date_fmt", "label": "Date", "field": "date_fmt", "align": "left"},
             {"name": "sens_lbl", "label": "Type", "field": "sens_lbl", "align": "left"},
             {"name": "saison_code", "label": "Saison", "field": "saison_code", "align": "left"},
-            {"name": "tiers", "label": "Famille / Tiers", "field": "tiers", "align": "left"},
-            {"name": "libelle", "label": "Libellé", "field": "libelle", "align": "left"},
+            {"name": "tiers", "label": "Tiers", "field": "tiers", "align": "left"},
+            {"name": "categorie", "label": "Catégorie", "field": "categorie", "align": "left"},
             {"name": "montant_fmt", "label": "Montant", "field": "montant_fmt", "align": "right"},
         ]
 
@@ -351,9 +364,22 @@ def contenu_caisse_especes() -> None:
         mouvs = lister_mouvements_caisse(saison_id=state["saison_id"], limite=150)
         rows_mouvs = []
         for m in mouvs:
-            tiers = " ".join(
-                p for p in [m.get("famille_nom"), m.get("famille_prenom")] if p
-            ) or (m.get("reference") or "-")
+            tiers = (
+                (m.get("tiers") or "").strip()
+                or " ".join(
+                    p for p in [m.get("famille_nom"), m.get("famille_prenom")] if p
+                )
+                or (m.get("reference") or "-")
+            )
+            cat_nom = (
+                (m.get("categorie_nom") or "").strip()
+                or (
+                    categories_par_id.get(int(m["id_categorie"]))
+                    if m.get("id_categorie") is not None
+                    else ""
+                )
+                or "-"
+            )
             rows_mouvs.append(
                 {
                     "id": m["id"],
@@ -361,7 +387,7 @@ def contenu_caisse_especes() -> None:
                     "sens_lbl": "Entrée (+)" if int(m.get("sens", 1)) == 1 else "Dépense (-)",
                     "saison_code": m.get("saison_code") or "-",
                     "tiers": tiers,
-                    "libelle": m.get("libelle") or "-",
+                    "categorie": cat_nom,
                     "montant_fmt": _fmt_eur(m.get("montant")),
                 }
             )
@@ -378,79 +404,140 @@ def contenu_caisse_especes() -> None:
     btn_vider_coupures.on_click(_reinitialiser_formulaire_remise)
 
     def _ouvrir_dialogue_mouvement():
-        with ui.dialog() as dlg, ui.card().classes("w-[440px] p-4"):
-            ui.label("Nouveau mouvement d'espèces").classes("text-lg font-bold text-slate-800")
+        categories_actives = lister_categories_mouvements(actifs_uniquement=True)
+        options_categories: dict[int, str] = {
+            int(c["id"]): c["nom"] for c in categories_actives
+        }
+        if not options_categories:
+            ui.notify("Aucune catégorie de mouvement active configurée.", type="warning")
+            return
 
-            sel_sens = ui.select(
-                options={-1: "Dépense en caisse (-)", 1: "Entrée en caisse (+)"},
-                value=-1,
-                label="Type de mouvement",
-            ).props("outlined").classes("w-full mt-2")
+        categorie_defaut = next(iter(options_categories))
+        sens_courant = {"val": -1}
 
-            num_montant = ui.number(
-                label="Montant (€)",
-                value=None,
-                min=0.01,
-                step=0.01,
-                format="%.2f",
-            ).props("outlined").classes("w-full mt-2")
+        classes_depense_actif = (
+            "flex-1 !bg-rose-600 !text-white border-2 border-rose-700 font-semibold shadow-sm"
+        )
+        classes_depense_inactif = (
+            "flex-1 !bg-rose-50 !text-rose-700 border border-rose-200 font-medium"
+        )
+        classes_recette_actif = (
+            "flex-1 !bg-emerald-600 !text-white border-2 border-emerald-700 font-semibold shadow-sm"
+        )
+        classes_recette_inactif = (
+            "flex-1 !bg-emerald-50 !text-emerald-700 border border-emerald-200 font-medium"
+        )
 
-            inp_date_op = ui.input(
-                label="Date d'opération (AAAA-MM-JJ)",
-                value=date.today().isoformat(),
-            ).props("outlined").classes("w-full mt-2")
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-xl p-4"):
+            ui.label("Nouveau mouvement d'espèces").classes(
+                "text-lg font-semibold text-slate-900 mb-2"
+            )
 
-            sel_saison_mouv = ui.select(
-                options=saison_options,
-                value=state["saison_id"],
-                label="Saison",
-            ).props("outlined").classes("w-full mt-2")
+            with ui.row().classes("w-full gap-2 mb-3"):
+                btn_sens_depense = ui.button(
+                    "Dépense (-)",
+                    icon="remove_circle",
+                    on_click=lambda: _definir_sens(-1),
+                ).props("flat no-caps").classes(classes_depense_actif)
 
-            inp_libelle_mouv = ui.input(
-                label="Libellé",
-                placeholder="Ex. Achat fournitures, timbres, appoint...",
-            ).props("outlined").classes("w-full mt-2")
+                btn_sens_recette = ui.button(
+                    "Recette (+)",
+                    icon="add_circle",
+                    on_click=lambda: _definir_sens(1),
+                ).props("flat no-caps").classes(classes_recette_inactif)
 
-            inp_ref_mouv = ui.input(
-                label="Référence / justificatif",
-                placeholder="Optionnel",
-            ).props("outlined").classes("w-full mt-2")
+            with ui.row().classes("w-full gap-3 items-end"):
+                num_montant = ui.number(
+                    label="Montant (€) *",
+                    value=None,
+                    min=0.01,
+                    step=0.01,
+                    format="%.2f",
+                ).classes("flex-1")
 
-            inp_notes_mouv = ui.input(
-                label="Notes",
-                placeholder="Optionnel",
-            ).props("outlined").classes("w-full mt-2")
+                inp_date_op = _champ_date_fr(
+                    "Date opération *",
+                    value=formater_date_fr(date.today()),
+                ).classes("flex-1")
 
-            chk_verifier_solde = ui.checkbox(
-                "Vérifier que la dépense ne dépasse pas le solde actuel",
-                value=True,
-            ).classes("mt-2")
+            with ui.row().classes("w-full gap-3 mt-2 items-end"):
+                inp_tiers_mouv = ui.input(
+                    label="Tiers *",
+                    placeholder="Ex. Fournisseur, membre, banque...",
+                ).classes("flex-1")
+
+                sel_categorie_mouv = ui.select(
+                    options=options_categories,
+                    value=categorie_defaut,
+                    label="Catégorie *",
+                ).classes("flex-1")
+
+            with ui.row().classes("w-full gap-3 mt-2 items-end"):
+                inp_ref_mouv = ui.input(
+                    label="Référence / justificatif",
+                    placeholder="Optionnel",
+                ).classes("flex-1")
+
+                inp_notes_mouv = ui.input(
+                    label="Notes / Particularité",
+                    placeholder="Optionnel",
+                ).classes("flex-1")
+
+            def _definir_sens(nouveau_sens: int) -> None:
+                sens_courant["val"] = int(nouveau_sens)
+                if sens_courant["val"] == -1:
+                    btn_sens_depense.classes(
+                        replace=classes_depense_actif
+                    ).update()
+                    btn_sens_recette.classes(
+                        replace=classes_recette_inactif
+                    ).update()
+                else:
+                    btn_sens_recette.classes(
+                        replace=classes_recette_actif
+                    ).update()
+                    btn_sens_depense.classes(
+                        replace=classes_depense_inactif
+                    ).update()
+
+            _definir_sens(-1)
 
             with ui.row().classes("w-full justify-end gap-2 mt-4"):
                 ui.button("Annuler", on_click=dlg.close).props("flat")
 
                 def _valider_mouvement():
+                    tiers_txt = (inp_tiers_mouv.value or "").strip()
+                    if not tiers_txt:
+                        ui.notify("Le champ tiers est obligatoire.", type="warning")
+                        return
+
+                    if sel_categorie_mouv.value is None:
+                        ui.notify("La catégorie est obligatoire.", type="warning")
+                        return
+
                     try:
-                        d_op = date.fromisoformat((inp_date_op.value or "").strip())
+                        d_op = parser_date_fr((inp_date_op.value or "").strip())
                         mouv_id = creer_mouvement_especes(
-                            sens=int(sel_sens.value),
+                            sens=int(sens_courant["val"]),
                             montant=Decimal(str(num_montant.value or 0)),
                             date_operation=d_op,
-                            saison_id=sel_saison_mouv.value,
-                            libelle=inp_libelle_mouv.value,
+                            saison_id=state["saison_id"],
+                            tiers=tiers_txt,
+                            id_categorie=int(sel_categorie_mouv.value),
+                            libelle=None,
                             reference=inp_ref_mouv.value,
                             notes=inp_notes_mouv.value,
-                            verifier_solde_depense=bool(chk_verifier_solde.value),
+                            verifier_solde_depense=False,
                         )
                         dlg.close()
                         ui.notify(f"Mouvement espèces n° {mouv_id} enregistré.", type="positive")
                         _rafraichir_tout()
-                    except ValueError:
-                        ui.notify("Date d'opération invalide (AAAA-MM-JJ).", type="negative")
+                    except ValueError as exc:
+                        ui.notify(str(exc), type="warning")
                     except (TypeError, CaisseEspecesErreur) as exc:
                         ui.notify(str(exc), type="warning")
 
-                ui.button("Enregistrer", on_click=_valider_mouvement).props("color=positive")
+                ui.button("Enregistrer", on_click=_valider_mouvement)
 
         dlg.open()
 
@@ -458,9 +545,9 @@ def contenu_caisse_especes() -> None:
 
     def _on_creer_remise():
         try:
-            d_remise = date.fromisoformat((inp_date_remise.value or "").strip())
-        except ValueError:
-            ui.notify("Date de remise invalide (attendu : AAAA-MM-JJ).", type="negative")
+            d_remise = parser_date_fr((inp_date_remise.value or "").strip())
+        except ValueError as exc:
+            ui.notify(str(exc), type="warning")
             return
 
         try:
@@ -486,8 +573,8 @@ def contenu_caisse_especes() -> None:
             return
 
         etat = obtenir_etat_caisse(saison_id=state["saison_id"])
-        with ui.dialog() as dlg, ui.card().classes("w-[440px] p-4"):
-            ui.label("Report & clôture de saison").classes("text-lg font-bold text-slate-800")
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-md p-4"):
+            ui.label("Report & clôture de saison").classes("text-lg font-semibold text-slate-900")
             ui.label(
                 f"Solde estimé en fin de saison : {_fmt_eur(etat['solde_fin_saison'])}"
             ).classes("text-sm text-slate-600 mt-1")
@@ -497,7 +584,7 @@ def contenu_caisse_especes() -> None:
                 value=float(etat["report_ouverture"] or 0),
                 step=0.01,
                 format="%.2f",
-            ).props("outlined").classes("w-full mt-3")
+            ).classes("w-full mt-3")
 
             chk_cloture = ui.checkbox(
                 "Marquer la saison comme clôturée (figée)",
@@ -507,7 +594,7 @@ def contenu_caisse_especes() -> None:
             txt_notes_saison = ui.input(
                 label="Notes de saison",
                 placeholder="Ex. Clôture saison et report vers saison suivante",
-            ).props("outlined").classes("w-full mt-2")
+            ).classes("w-full mt-2")
 
             with ui.row().classes("w-full justify-end gap-2 mt-4"):
                 ui.button("Annuler", on_click=dlg.close).props("flat")
@@ -555,25 +642,25 @@ def contenu_caisse_especes() -> None:
 
     def _on_deposer(e):
         remise_id = int(e.args)
-        with ui.dialog() as dlg, ui.card().classes("w-[360px] p-4"):
-            ui.label(f"Valider le dépôt — Remise n° {remise_id}").classes("text-base font-bold")
-            inp_date_dep = ui.input(
-                label="Date de dépôt en banque (AAAA-MM-JJ)",
-                value=date.today().isoformat(),
-            ).props("outlined").classes("w-full mt-3")
+        with ui.dialog() as dlg, ui.card().classes("w-full max-w-sm p-4"):
+            ui.label(f"Valider le dépôt — Remise n° {remise_id}").classes("text-base font-semibold text-slate-900")
+            inp_date_dep = _champ_date_fr(
+                "Date de dépôt en banque *",
+                value=formater_date_fr(date.today()),
+            ).classes("w-full mt-3")
 
             with ui.row().classes("w-full justify-end gap-2 mt-4"):
                 ui.button("Annuler", on_click=dlg.close).props("flat")
 
                 def _confirmer_depot():
                     try:
-                        d_dep = date.fromisoformat((inp_date_dep.value or "").strip())
+                        d_dep = parser_date_fr((inp_date_dep.value or "").strip())
                         marquer_remise_especes_deposee(remise_id, d_dep)
                         dlg.close()
                         ui.notify(f"Remise n° {remise_id} marquée comme déposée.", type="positive")
                         _rafraichir_tout()
-                    except ValueError:
-                        ui.notify("Date de dépôt invalide (AAAA-MM-JJ).", type="negative")
+                    except ValueError as exc:
+                        ui.notify(str(exc), type="warning")
                     except CaisseEspecesErreur as exc:
                         ui.notify(str(exc), type="warning")
 

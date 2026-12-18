@@ -160,8 +160,8 @@ def ouvrir_dialogue_reglements_famille(
                 if bid in options_banques:
                     dernier_cheque_banque = bid
 
-            dernier_cheque_emetteur: str = (
-                (dernier_cheque.get("emetteur") or "").strip()
+            dernier_cheque_tiers: str = (
+                (dernier_cheque.get("tiers") or "").strip()
                 if dernier_cheque
                 else ""
             )
@@ -177,14 +177,14 @@ def ouvrir_dialogue_reglements_famille(
             elif est_creation and _est_mode_cheque(options_modes.get(mode_defaut)):
                 banque_defaut = dernier_cheque_banque
 
-            emetteur_defaut = (
+            tiers_defaut = (
                 (
-                    dernier_cheque_emetteur
+                    dernier_cheque_tiers
                     if _est_mode_cheque(options_modes.get(mode_defaut))
-                    else ""
+                    else lib_fam
                 )
                 if est_creation
-                else (mouvement.get("emetteur") or "")
+                else ((mouvement.get("tiers") or "").strip() or lib_fam)
             )
 
             synthese_courante = calculer_synthese_mouvements(
@@ -264,10 +264,10 @@ def ouvrir_dialogue_reglements_famille(
                     ).classes("flex-1")
 
                 with ui.row().classes("w-full gap-3 mt-2"):
-                    c_emetteur = ui.input(
-                        "Émetteur (si différent)",
+                    c_tiers = ui.input(
+                        "Tiers *",
                         placeholder=lib_fam,
-                        value=emetteur_defaut,
+                        value=tiers_defaut,
                     ).classes("flex-1")
                     c_ref = ui.input(
                         "Référence (n° chèque, virement...)",
@@ -289,8 +289,8 @@ def ouvrir_dialogue_reglements_famille(
                         if _est_mode_cheque(lib_mode):
                             if c_banque.value is None and dernier_cheque_banque is not None:
                                 c_banque.value = dernier_cheque_banque
-                            if not (c_emetteur.value or "").strip() and dernier_cheque_emetteur:
-                                c_emetteur.value = dernier_cheque_emetteur
+                            if not (c_tiers.value or "").strip() and dernier_cheque_tiers:
+                                c_tiers.value = dernier_cheque_tiers
 
                     c_mode.on_value_change(_on_mode_change)
 
@@ -319,12 +319,8 @@ def ouvrir_dialogue_reglements_famille(
                         ui.notify("Le montant est obligatoire.", type="warning")
                         return
 
-                    emetteur_saisi = (c_emetteur.value or "").strip()
-                    emetteur_final = (
-                        emetteur_saisi
-                        if emetteur_saisi
-                        else (lib_fam if est_creation else None)
-                    )
+                    tiers_saisi = (c_tiers.value or "").strip()
+                    tiers_final = tiers_saisi or lib_fam
 
                     try:
                         if est_creation:
@@ -334,12 +330,12 @@ def ouvrir_dialogue_reglements_famille(
                                 id_mode_reglement=c_mode.value,
                                 montant=montant_txt,
                                 date_operation=date_reg_val,
+                                tiers=tiers_final,
                                 id_famille=famille_courante_id,
                                 id_banque=c_banque.value,
                                 id_categorie=categorie_inscription_id,
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
-                                emetteur=emetteur_final,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
                             )
@@ -358,14 +354,13 @@ def ouvrir_dialogue_reglements_famille(
                                 id_mode_reglement=c_mode.value,
                                 montant=montant_txt,
                                 date_operation=date_reg_val,
+                                tiers=tiers_final,
                                 id_famille=nouvelle_famille_id,
                                 id_banque=c_banque.value,
                                 id_remise_cheque=mouvement.get("id_remise_cheque"),
                                 id_categorie=cat_id,
-                                libelle=mouvement.get("libelle"),
                                 date_encaissement=date_enc_val,
                                 encaisse=bool(c_encaisse.value),
-                                emetteur=emetteur_final,
                                 reference=c_ref.value,
                                 notes=c_notes.value,
                             )
@@ -487,7 +482,7 @@ def ouvrir_dialogue_reglements_famille(
                         m.get("date_encaissement") or m.get("date_operation")
                     )
                     date_enc_str = formater_date_fr(date_enc_source)
-                    emetteur_txt = (m.get("emetteur") or "").strip()
+                    tiers_txt = (m.get("tiers") or "").strip()
                     banque_txt = (m.get("banque_nom") or "").strip()
 
                     with ui.card().classes(
@@ -514,9 +509,9 @@ def ouvrir_dialogue_reglements_famille(
                                             f"Banque : {banque_txt}",
                                             color="teal",
                                         ).props("outline")
-                                    if emetteur_txt:
+                                    if tiers_txt:
                                         ui.badge(
-                                            f"Émetteur : {emetteur_txt}",
+                                            f"Tiers : {tiers_txt}",
                                             color="indigo",
                                         ).props("outline")
 

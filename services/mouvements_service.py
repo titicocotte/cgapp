@@ -65,6 +65,13 @@ def _normaliser_texte_optionnel(valeur: str | None) -> str | None:
     return texte if texte else None
 
 
+def _normaliser_tiers_obligatoire(valeur: str | None) -> str:
+    tiers_val = _normaliser_texte_optionnel(valeur)
+    if tiers_val is None:
+        raise MouvementErreur("Le champ tiers est obligatoire.")
+    return tiers_val
+
+
 def lister_mouvements(
     id_saison: int | None = None,
     id_famille: int | None = None,
@@ -94,13 +101,12 @@ def lister_mouvements(
             m.id_remise_cheque,
             m.id_categorie,
             mc.nom AS categorie_nom,
-            m.libelle,
             m.date_operation,
             m.date_encaissement,
             m.encaisse,
             m.montant,
             (m.sens * m.montant) AS montant_signe,
-            m.emetteur,
+            m.tiers,
             m.reference,
             m.notes
         FROM public.mouvements m
@@ -156,15 +162,14 @@ def lister_mouvements(
         motif = f"%{recherche_net}%"
         sql += """
             AND (
-                COALESCE(m.libelle, '') ILIKE %s
-                OR COALESCE(m.emetteur, '') ILIKE %s
+                COALESCE(m.tiers, '') ILIKE %s
                 OR COALESCE(m.reference, '') ILIKE %s
                 OR COALESCE(m.notes, '') ILIKE %s
                 OR COALESCE(f.nom, '') ILIKE %s
                 OR COALESCE(mc.nom, '') ILIKE %s
             )
         """
-        params.extend([motif, motif, motif, motif, motif, motif])
+        params.extend([motif, motif, motif, motif, motif])
 
     sql += """
         ORDER BY
@@ -194,13 +199,12 @@ def obtenir_mouvement(mouvement_id: int) -> dict | None:
             m.id_remise_cheque,
             m.id_categorie,
             mc.nom AS categorie_nom,
-            m.libelle,
             m.date_operation,
             m.date_encaissement,
             m.encaisse,
             m.montant,
             (m.sens * m.montant) AS montant_signe,
-            m.emetteur,
+            m.tiers,
             m.reference,
             m.notes
         FROM public.mouvements m
@@ -225,7 +229,7 @@ def obtenir_dernier_cheque_famille(
             m.id,
             m.id_banque,
             b.nom AS banque_nom,
-            m.emetteur,
+            m.tiers,
             m.date_operation,
             m.date_encaissement
         FROM public.mouvements m
@@ -264,20 +268,20 @@ def creer_mouvement(
     id_mode_reglement: int,
     montant: Decimal | float | int | str,
     date_operation: date | str,
+    tiers: str,
     id_famille: int | str | None = None,
     id_banque: int | str | None = None,
     id_remise_cheque: int | str | None = None,
     id_categorie: int | str | None = None,
-    libelle: str | None = None,
     date_encaissement: date | str | None = None,
     encaisse: bool = False,
-    emetteur: str | None = None,
     reference: str | None = None,
     notes: str | None = None,
 ) -> int:
     sens_val = _normaliser_sens(sens)
     montant_val = _normaliser_montant(montant)
     date_op_val = _normaliser_date(date_operation, obligatoire=True)
+    tiers_val = _normaliser_tiers_obligatoire(tiers)
     encaisse_val = bool(encaisse)
     date_enc_val = _normaliser_date(date_encaissement, obligatoire=False)
 
@@ -288,14 +292,12 @@ def creer_mouvement(
     banque_id = _normaliser_id_optionnel(id_banque)
     remise_id = _normaliser_id_optionnel(id_remise_cheque)
     categorie_id = _normaliser_id_optionnel(id_categorie)
-    libelle_val = _normaliser_texte_optionnel(libelle)
-    emetteur_val = _normaliser_texte_optionnel(emetteur)
     reference_val = _normaliser_texte_optionnel(reference)
     notes_val = _normaliser_texte_optionnel(notes)
 
-    if famille_id is None and libelle_val is None and categorie_id is None:
+    if famille_id is None and categorie_id is None:
         raise MouvementErreur(
-            "Veuillez renseigner un libellé ou une catégorie pour ce mouvement."
+            "Veuillez renseigner une catégorie ou une famille pour ce mouvement."
         )
 
     sql = """
@@ -307,17 +309,16 @@ def creer_mouvement(
             id_banque,
             id_remise_cheque,
             id_categorie,
-            libelle,
             date_operation,
             date_encaissement,
             encaisse,
             montant,
-            emetteur,
+            tiers,
             reference,
             notes
         )
         VALUES (
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
         )
         RETURNING id
     """
@@ -329,12 +330,11 @@ def creer_mouvement(
         banque_id,
         remise_id,
         categorie_id,
-        libelle_val,
         date_op_val,
         date_enc_val,
         encaisse_val,
         montant_val,
-        emetteur_val,
+        tiers_val,
         reference_val,
         notes_val,
     )
@@ -350,6 +350,10 @@ def creer_mouvement(
         raise MouvementErreur(
             "Référence invalide (famille, saison, mode de règlement, banque, remise ou catégorie)."
         ) from exc
+    except psycopg.errors.NotNullViolation as exc:
+        raise MouvementErreur("Le champ tiers est obligatoire.") from exc
+    except psycopg.errors.CheckViolation as exc:
+        raise MouvementErreur("Le champ tiers ne peut pas être vide.") from exc
 
 
 def modifier_mouvement(
@@ -359,20 +363,20 @@ def modifier_mouvement(
     id_mode_reglement: int,
     montant: Decimal | float | int | str,
     date_operation: date | str,
+    tiers: str,
     id_famille: int | str | None = None,
     id_banque: int | str | None = None,
     id_remise_cheque: int | str | None = None,
     id_categorie: int | str | None = None,
-    libelle: str | None = None,
     date_encaissement: date | str | None = None,
     encaisse: bool = False,
-    emetteur: str | None = None,
     reference: str | None = None,
     notes: str | None = None,
 ) -> None:
     sens_val = _normaliser_sens(sens)
     montant_val = _normaliser_montant(montant)
     date_op_val = _normaliser_date(date_operation, obligatoire=True)
+    tiers_val = _normaliser_tiers_obligatoire(tiers)
     encaisse_val = bool(encaisse)
     date_enc_val = _normaliser_date(date_encaissement, obligatoire=False)
 
@@ -383,14 +387,12 @@ def modifier_mouvement(
     banque_id = _normaliser_id_optionnel(id_banque)
     remise_id = _normaliser_id_optionnel(id_remise_cheque)
     categorie_id = _normaliser_id_optionnel(id_categorie)
-    libelle_val = _normaliser_texte_optionnel(libelle)
-    emetteur_val = _normaliser_texte_optionnel(emetteur)
     reference_val = _normaliser_texte_optionnel(reference)
     notes_val = _normaliser_texte_optionnel(notes)
 
-    if famille_id is None and libelle_val is None and categorie_id is None:
+    if famille_id is None and categorie_id is None:
         raise MouvementErreur(
-            "Veuillez renseigner un libellé ou une catégorie pour ce mouvement."
+            "Veuillez renseigner une catégorie ou une famille pour ce mouvement."
         )
 
     sql = """
@@ -402,12 +404,11 @@ def modifier_mouvement(
             id_banque = %s,
             id_remise_cheque = %s,
             id_categorie = %s,
-            libelle = %s,
             date_operation = %s,
             date_encaissement = %s,
             encaisse = %s,
             montant = %s,
-            emetteur = %s,
+            tiers = %s,
             reference = %s,
             notes = %s
         WHERE id = %s
@@ -420,12 +421,11 @@ def modifier_mouvement(
         banque_id,
         remise_id,
         categorie_id,
-        libelle_val,
         date_op_val,
         date_enc_val,
         encaisse_val,
         montant_val,
-        emetteur_val,
+        tiers_val,
         reference_val,
         notes_val,
         int(mouvement_id),
@@ -442,6 +442,10 @@ def modifier_mouvement(
         raise MouvementErreur(
             "Référence invalide (famille, saison, mode de règlement, banque, remise ou catégorie)."
         ) from exc
+    except psycopg.errors.NotNullViolation as exc:
+        raise MouvementErreur("Le champ tiers est obligatoire.") from exc
+    except psycopg.errors.CheckViolation as exc:
+        raise MouvementErreur("Le champ tiers ne peut pas être vide.") from exc
 
 
 def supprimer_mouvement(mouvement_id: int) -> None:

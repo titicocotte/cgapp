@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 from reportlab.lib import colors
@@ -30,13 +31,15 @@ def _formater_eur(montant: Decimal | float | int | None) -> str:
 
 
 def _nom_payeur(ligne: dict) -> str:
+    tiers = (ligne.get("tiers") or "").strip()
+    if tiers:
+        return tiers
     prenom = (ligne.get("famille_prenom") or "").strip()
     nom = (ligne.get("famille_nom") or "").strip()
-    famille = f"{prenom} {nom}".strip() or f"Famille #{ligne.get('id_famille')}"
-    emetteur = (ligne.get("emetteur") or "").strip()
-    if emetteur:
-        return f"{famille} ({emetteur})"
-    return famille
+    famille = f"{prenom} {nom}".strip()
+    if famille:
+        return famille
+    return f"Mouvement #{ligne.get('id') or ligne.get('id_famille') or ''}".strip()
 
 
 def _cle_tri_banque_pdf(ligne: dict) -> tuple:
@@ -47,9 +50,47 @@ def _cle_tri_banque_pdf(ligne: dict) -> tuple:
     date_cle = (
         date_enc.isoformat() if hasattr(date_enc, "isoformat") else str(date_enc or "")
     )
-    nom_famille = (ligne.get("famille_nom") or "").strip().lower()
+    nom_tiers = _nom_payeur(ligne).lower()
     ligne_id = int(ligne.get("id") or 0)
-    return (est_sans_banque, banque_norm, date_cle, nom_famille, ligne_id)
+    return (est_sans_banque, banque_norm, date_cle, nom_tiers, ligne_id)
+
+
+def _nettoyer_segment_fichier(texte: str) -> str:
+    propre = "".join(
+        c if (c.isalnum() or c in (" ", "-", "_")) else " " for c in texte
+    )
+    return " ".join(propre.split()).strip()
+
+
+def _construire_nom_fichier_pdf(remise: dict, remise_id: int) -> str:
+    mode_brut = (remise.get("mode_reglement") or "").strip() or "Reglements"
+    mode_txt = _nettoyer_segment_fichier(mode_brut)
+
+    date_ref = remise.get("date_remise") or remise.get("date_depot")
+    if isinstance(date_ref, str):
+        try:
+            date_ref = date.fromisoformat(date_ref.strip()[:10])
+        except ValueError:
+            date_ref = None
+    elif isinstance(date_ref, datetime):
+        date_ref = date_ref.date()
+
+    aamm = date_ref.strftime("%y%m") if isinstance(date_ref, date) else ""
+
+    reference_brut = (remise.get("reference") or "").strip()
+    reference_txt = (
+        _nettoyer_segment_fichier(reference_brut)
+        if reference_brut
+        else str(remise_id)
+    )
+
+    parties = ["Remise", mode_txt]
+    if aamm:
+        parties.append(aamm)
+    parties.append(f"({reference_txt})")
+
+    nom_base = " ".join(parties)
+    return f"{nom_base}.pdf"
 
 
 def generer_bordereau_pdf(
@@ -252,7 +293,7 @@ def generer_bordereau_pdf(
     # --- TABLEAU DES OPÉRATIONS (TRIÉ PAR BANQUE + SOUS-TOTAUX) ---
     entetes = [
         Paragraph("<b>Date enc.</b>", style_header),
-        Paragraph("<b>Famille / Émetteur</b>", style_header),
+        Paragraph("<b>Tiers</b>", style_header),
         Paragraph("<b>Banque</b>", style_header),
         Paragraph("<b>Référence</b>", style_header),
         Paragraph("<b>Montant</b>", style_header),
@@ -395,7 +436,5 @@ def generer_bordereau_pdf(
     pdf_bytes = buffer.getvalue()
     buffer.close()
 
-    ref_fichier = (remise.get("reference") or "").strip()
-    base_nom = ref_fichier if ref_fichier else f"bordereau_remise_{remise_id}"
-    nom_propre = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in base_nom)
-    return pdf_bytes, f"{nom_propre}.pdf"
+    nom_fichier = _construire_nom_fichier_pdf(remise, int(remise_id))
+    return pdf_bytes, nom_fichier
