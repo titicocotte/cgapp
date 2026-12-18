@@ -1,3 +1,4 @@
+from pathlib import Path
 from nicegui import app, ui
 from db.connexion import close_pool
 from pages.accueil import contenu_accueil
@@ -9,6 +10,8 @@ from pages.mouvements import contenu_mouvements
 from pages.remises_cheques import contenu_remises_cheques
 from pages.soldes_familles import contenu_soldes_familles
 
+BASE_DIR = Path(__file__).resolve().parent
+app.add_static_files("/assets", str(BASE_DIR / "assets"))
 app.on_shutdown(close_pool)
 
 
