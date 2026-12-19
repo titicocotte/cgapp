@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from nicegui import ui
 
+from pages.comptage_especes import ouvrir_comptage_especes
 from services.bordereau_especes_pdf_service import generer_bordereau_especes_pdf
 from services.caisse_especes_service import (
     COUPURES_EURO,
@@ -94,6 +95,12 @@ def contenu_caisse_especes() -> None:
                     "Nouveau mouvement",
                     icon="add_circle_outline",
                 ).props("color=primary")
+
+                btn_comptage_especes = ui.button(
+                    "Compter les espèces",
+                    icon="calculate",
+                    on_click=ouvrir_comptage_especes,
+                ).props("outline color=primary")
 
                 btn_config_saison = ui.button(
                     "Report / Clôture",
